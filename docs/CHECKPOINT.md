@@ -1,11 +1,14 @@
-# 003-shmup — Build Checkpoint (2026-11-15)
+# 008-shmup — Build Checkpoint (2026-11-15)
+
+> Renamed 003 → 008 on 2026-11-15: serial 003 collided with a parallel dev wave.
+> Remote repo renamed via GitHub API; APK re-exported with the new label.
 
 ## Status: playable MVP, headless-verified + APK exported. On-device pending (parent).
 
 Wave 1 arcade slot. Base: acfaruk/gd-space-shooter @ `4830d4d` (MIT, Godot
 4.2.1, Kenney CC0 art), pre-clone origin verified before copy. Base files
 copied WITHOUT `.git`; fresh `git init -b main`, repo-local identity, remote
-`cykgames/003-shmup` (empty). NO push, NO adb (per wave brief).
+`cykgames/008-shmup` (empty). NO push, NO adb (per wave brief).
 
 ## What was built
 
@@ -93,7 +96,7 @@ APK (`--export-debug "Android" build/shmup.apk`):
 
 ```
 package: name='com.cykagent.shmup' versionCode='1' versionName='0.1.0'
-application-label:'003-shmup'
+application-label:'008-shmup'
 native-code: 'arm64-v8a'
 ```
 
@@ -128,7 +131,7 @@ auto debug keystore), zipaligned, verified by export pipeline.
 ```bat
 :: GODOT_BIN = Godot 4.7.2 console exe, e.g.
 :: %USERPROFILE%\tools\godot-4.7.2\Godot_v4.7.2-stable_win64_console.exe
-cd %USERPROFILE%\projects\003-shmup
+cd %USERPROFILE%\projects\008-shmup
 %GODOT_BIN% --headless --path . --import
 set GODOT_BIN=%USERPROFILE%\tools\godot-4.7.2\Godot_v4.7.2-stable_win64_console.exe
 python tools\run_smoke.py

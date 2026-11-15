@@ -1,4 +1,6 @@
-# 003-shmup
+# 008-shmup
+
+> Renamed 003 → 008 on 2026-11-15: serial 003 collided with a parallel dev wave.
 
 Touch-first arcade space shooter (Godot 4.7.2, portrait, Android arm64).
 Derivative of [acfaruk/gd-space-shooter](https://github.com/acfaruk/gd-space-shooter)

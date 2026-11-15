@@ -1,5 +1,5 @@
 extends Node
-## Headless smoke driver (003-shmup). Loads the real game scene, steers the
+## Headless smoke driver (008-shmup). Loads the real game scene, steers the
 ## player with a scripted analog pattern (autofire + auto-aim are always on),
 ## runs DURATION seconds of game time, auto-restarts on death, then asserts
 ## score > 0. Exit code 0 = PASS, 1 = FAIL.

@@ -1,4 +1,4 @@
-"""Headless smoke gate for 003-shmup.
+"""Headless smoke gate for 008-shmup.
 
 Runs tools/headless_test.tscn (>=60s of scripted gameplay), writes
 build/headless.log, and fails on any script error or score==0.

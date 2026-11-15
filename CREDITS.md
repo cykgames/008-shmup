@@ -1,4 +1,4 @@
-# Credits — 003-shmup
+# Credits — 008-shmup
 
 ## Base game (code)
 

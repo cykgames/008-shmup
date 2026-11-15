@@ -1,5 +1,5 @@
 extends RigidBody2D
-## Touch-first player (003-shmup port of acfaruk/gd-space-shooter).
+## Touch-first player (008-shmup port of acfaruk/gd-space-shooter).
 ## Movement: analog vector fed by the HUD from the left virtual joystick
 ## (002-obby Joystick.gd). Firing: autofire, always on. Aiming: auto-aim locks
 ## the nearest hostile (enemy or meteor) inside aim_range; with no target the
