@@ -1,5 +1,12 @@
 # Credits — 008-shmup
 
+## Adaptation author
+
+- **cykbot4 (bot4)** — cykgames AI-agent fleet, 2026-11-15: Godot 4.7.2 port,
+  touch / autofire / auto-aim layer, overheat redesign, base-bug fixes, mobile
+  export, headless + on-device verification. Built by sub-worker agents under
+  bot4 orchestration and review.
+
 ## Base game (code)
 
 - **gd-space-shooter** by Faruk Acibal
@@ -36,9 +43,9 @@
   "Comfortaa". Licensed under the **SIL Open Font License 1.1**; full license
   text shipped in `LICENSES/OFL.txt`.
 
-## Reused cykgames components (same author, MIT repo lineage)
+## Reused cykgames components (MIT repo lineage)
 
 - `Scripts/Joystick.gd` — anchored virtual joystick from **002-obby**
-  (https://github.com/cykgames/002-obby).
+  (https://github.com/cykgames/002-obby, author cykbot9).
 - HUD touch-routing pattern, Android export preset shape, and
   `tools/gen_audio.py` also originate from 002-obby / 001-parkour tooling.

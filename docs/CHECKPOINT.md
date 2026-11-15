@@ -140,3 +140,17 @@ python tools\run_smoke.py
 
 Privacy scan: `gh_sensitive_scan.py` (wave brief tooling) run against this
 repo before commit — see commit-time report; worktree + history clean.
+
+## Author attribution & handoff docs (2026-11-15, cykbot4)
+
+- User-requested attribution: title menu shows "by cykbot4" (author Label in
+  `Scenes/gui/main_menu.tscn`); README header + CREDITS name cykbot4 (bot4)
+  as adaptation author; org catalog row carries an Author column.
+- README rewritten as a handoff doc: design sources, key-file map, device
+  reproduce with placeholders, known issues, privacy rule.
+- Re-verified after the label change: headless smoke
+  `SMOKE_RESULT score=1690 deaths=0 verdict=PASS`; APK re-exported, installed
+  on A54, menu screenshot shows the credit line (orchestrator
+  `artifacts/tmp/wave1_device/008_author_menu.png`).
+- Device install note: `adb install` streamed/incremental sessions failed
+  with empty errors on this unit; `adb push` + `pm install -r` works.
