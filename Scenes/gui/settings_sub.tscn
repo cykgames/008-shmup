@@ -20,8 +20,9 @@ mouse_filter = 0
 use_top_left = true
 
 [node name="vbox" type="VBoxContainer" parent="center"]
-custom_minimum_size = Vector2(400, 0)
+custom_minimum_size = Vector2(560, 0)
 layout_mode = 2
+theme_override_constants/separation = 18
 
 [node name="settings" type="Label" parent="center/vbox"]
 layout_mode = 2
@@ -37,9 +38,11 @@ columns = 2
 
 [node name="music_vol" type="Label" parent="center/vbox/container"]
 layout_mode = 2
+theme_override_font_sizes/font_size = 24
 text = "Music"
 
 [node name="music_slider" type="HSlider" parent="center/vbox/container"]
+custom_minimum_size = Vector2(0, 64)
 layout_mode = 2
 size_flags_horizontal = 3
 min_value = -60.0
@@ -47,16 +50,20 @@ max_value = 0.0
 
 [node name="sfx_vol" type="Label" parent="center/vbox/container"]
 layout_mode = 2
+theme_override_font_sizes/font_size = 24
 text = "Sfx"
 
 [node name="sfx_slider" type="HSlider" parent="center/vbox/container"]
+custom_minimum_size = Vector2(0, 64)
 layout_mode = 2
 size_flags_horizontal = 3
 min_value = -60.0
 max_value = 0.0
 
 [node name="back_button" type="Button" parent="center/vbox"]
+custom_minimum_size = Vector2(560, 96)
 layout_mode = 2
+theme_override_font_sizes/font_size = 30
 text = "Ok"
 
 [connection signal="value_changed" from="center/vbox/container/music_slider" to="." method="_on_music_slider_value_changed"]

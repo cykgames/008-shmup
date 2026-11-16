@@ -13,7 +13,7 @@ script = ExtResource("1")
 [node name="container" type="MarginContainer" parent="."]
 anchors_preset = 10
 anchor_right = 1.0
-offset_right = -100.0
+offset_right = -120.0
 offset_bottom = 16.0
 mouse_filter = 0
 

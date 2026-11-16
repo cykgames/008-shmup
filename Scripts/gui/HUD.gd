@@ -37,13 +37,14 @@ func _build_touch_ui():
 
 	_pause_button = Button.new()
 	_pause_button.text = "II"
-	_pause_button.add_theme_font_size_override("font_size", 30)
-	_pause_button.custom_minimum_size = Vector2(76, 56)
+	_pause_button.add_theme_font_size_override("font_size", 36)
+	# >=120px tall on a 1080-wide screen (1.5x stretch of the 720px viewport).
+	_pause_button.custom_minimum_size = Vector2(96, 88)
 	_pause_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_pause_button.offset_left = -88.0
+	_pause_button.offset_left = -108.0
 	_pause_button.offset_right = -12.0
 	_pause_button.offset_top = 8.0
-	_pause_button.offset_bottom = 64.0
+	_pause_button.offset_bottom = 96.0
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.07, 0.10, 0.16, 0.82)
 	sb.border_color = Color(0.85, 0.92, 1.0, 0.5)

@@ -1,7 +1,7 @@
 [gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Bullet.gd" id="1"]
-[ext_resource type="Texture2D" path="res://Sprites/laserRed01.png" id="2"]
+[ext_resource type="Texture2D" path="res://Sprites/laserBright01.png" id="2"]
 [ext_resource type="AudioStream" path="res://Audio/laser7.ogg" id="3"]
 
 [sub_resource type="PhysicsMaterial" id="1"]
@@ -11,7 +11,7 @@ friction = 0.0
 size = Vector2(8.86054, 54.015)
 
 [node name="player_bullet" type="RigidBody2D"]
-z_index = -1
+z_index = 2
 input_pickable = true
 freeze = true
 freeze_mode = 1
@@ -23,10 +23,10 @@ scale = Vector2(0.4, 0.4)
 texture = ExtResource("2")
 
 [node name="light" type="PointLight2D" parent="."]
-scale = Vector2(0.4, 0.4)
+scale = Vector2(0.6, 0.6)
 texture = ExtResource("2")
-color = Color(1, 0.03125, 0.03125, 1)
-energy = 3.0
+color = Color(1, 0.87, 0.4, 1)
+energy = 1.6
 
 [node name="timer" type="Timer" parent="."]
 wait_time = 10.0
