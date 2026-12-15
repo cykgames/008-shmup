@@ -28,6 +28,11 @@ const PickUp = preload("res://Scripts/pickups/PickUp.gd")
 @export var fire_interval: float = 0.2
 ## Barrel length in px, used to place the muzzle flash at the nose.
 @export var muzzle_offset: float = 22.0
+## Hard ceiling on solver-driven (knockback) speed in px/s. Movement is applied
+## by writing `position`, so this does not clamp the ship's own thrust.
+@export var max_knockback_speed: float = 300.0
+## Per-physics-frame multiplier applied to residual knockback velocity.
+@export var knockback_damp: float = 0.95
 
 signal health_changed(health)
 signal energy_changed(energy)
@@ -69,10 +74,40 @@ func _physics_process(delta):
 
 	if is_energy_reloading:
 		add_energy(1)
+		if energy >= 100:
+			is_energy_reloading = false
 	# Clear overheat whenever energy is full (reload finished OR pickup).
 	if _overheated and energy >= 100:
 		is_energy_reloading = false
 		_overheated = false
+	_damp_knockback()
+
+## Clamp at the exact moment the solver integrates a collision response.
+## Doing it only in _physics_process left one frame of raw impulse unclamped
+## (measured instantaneous peak 2928 px/s even with the per-frame clamp, because
+## the contact impulse lands after our _physics_process has already run).
+func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
+	var v := state.linear_velocity
+	var sp := v.length()
+	if sp > max_knockback_speed:
+		state.linear_velocity = v * (max_knockback_speed / sp)
+
+## W6 review DIFFICULTY MEDIUM-1: the ship is moved by writing `position`
+## directly, which bypasses the solver, so collision knockback (mass-1.0 rocks)
+## accumulated with nothing to bleed it off -- measured peak 2020 px/s and a
+## final |pos| of 7.6e5 px, i.e. one bad frame flung the ship out of the play
+## field where auto-aim finds nothing. Baseline peaked at 293 px/s and returned
+## to the field. Clamp + damp keeps the feel of a shove but bounds the drift.
+func _damp_knockback() -> void:
+	var v := linear_velocity
+	if v.length_squared() <= 0.0001:
+		return
+	if v.length() > max_knockback_speed:
+		v = v.normalized() * max_knockback_speed
+	v *= knockback_damp
+	if v.length_squared() < 1.0:
+		v = Vector2.ZERO
+	linear_velocity = v
 
 ## Rotate toward the nearest aim target. Sprite faces -Y, hence +PI/2.
 func _auto_aim():
@@ -97,6 +132,11 @@ func shoot():
 			bullet.call("setup", position, rotation, 35)
 			_spawn_muzzle_flash()
 		energy -= 5
+		# The idle-reload timer is restarted on the *consume* edge only. It used
+		# to be restarted inside add_energy(), which runs every physics frame
+		# while reloading -- 60 Timer.start() calls/second (stop + counter reset +
+		# process re-enable) for the whole reload window (W6 review PERF F3).
+		$energy_timer.start()
 		emit_signal("energy_changed", energy)
 		if energy <= 0:
 			_enter_overheat()
@@ -149,9 +189,19 @@ func add_health(amount):
 	if health == 0:
 		emit_signal("death", score)
 
+## Authoritative setters. HUD._apply_damage / _apply_energy_drain and
+## main_menu._ready() call these; they must stay defined or every one of those
+## call sites becomes a runtime error inside a signal handler.
+func set_health(value: int) -> void:
+	health = clampi(value, 0, 100)
+	emit_signal("health_changed", health)
+
+func set_energy(value: int) -> void:
+	energy = clampi(value, 0, 100)
+	emit_signal("energy_changed", energy)
+
 func add_energy(amount):
 	energy = clamp(energy + amount, 0, 100)
-	$energy_timer.start()
 	emit_signal("energy_changed", energy)
 
 func add_score(amount):

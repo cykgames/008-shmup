@@ -9,19 +9,37 @@ extends Node
 ##
 ## Lives as a child of player/cam and only writes Camera2D.offset, so it never
 ## fights the player's rotation or the camera's drag margins.
+##
+## W6 review VISUAL F-08 (feel fixes, budget unchanged):
+##  * decay 5.5 -> 1.4. At 5.5 a full-trauma shake drained in 0.18 s = 11
+##    frames, which reads as a pop, not a shake.
+##  * max_single_request 18 -> 26. A single clamped request used to set trauma
+##    to exactly 1.0, so the top third of the impact range (Player requests
+##    4.0 + 14.0 * crash_velocity) was visually identical to a mid crash.
+##  * the per-frame randf() offset was white noise at the render rate -- a
+##    strobe. The offset is now a low-passed jitter retargeted at jitter_hz,
+##    so the camera travels instead of teleporting.
 
 class_name ScreenShake
 
 @export var max_offset := 26.0
-@export var decay := 5.5
+@export var decay := 1.4
 ## Shake "pixels" available per second of real time.
 @export var budget_per_second := 26.0
 ## Largest single request that is honoured.
-@export var max_single_request := 18.0
+@export var max_single_request := 26.0
+## How often the shake retargets, in Hz. Below the render rate on purpose: the
+## camera should sweep between targets, not resample every frame.
+@export var jitter_hz := 24.0
+## How fast the offset chases the current target (1/s).
+@export var jitter_follow := 22.0
 
 var _trauma := 0.0
 var _fill := 0.0
 var _cam: Camera2D = null
+var _jitter_t := 0.0
+var _jitter_target := Vector2.ZERO
+var _jitter := Vector2.ZERO
 
 func _ready() -> void:
 	add_to_group("screen_shake")
@@ -47,10 +65,16 @@ func _process(delta: float) -> void:
 	_fill = minf(_fill + budget_per_second * delta, budget_per_second)
 	if _trauma <= 0.001:
 		_trauma = 0.0
+		_jitter = Vector2.ZERO
+		_jitter_target = Vector2.ZERO
 		if _cam != null:
 			_cam.offset = Vector2.ZERO
 		return
 	_trauma = maxf(0.0, _trauma - decay * delta)
-	var strength := _trauma * _trauma
+	_jitter_t += delta
+	if _jitter_t >= 1.0 / maxf(jitter_hz, 1.0):
+		_jitter_t = 0.0
+		_jitter_target = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
+	_jitter = _jitter.lerp(_jitter_target, clampf(delta * jitter_follow, 0.0, 1.0))
 	if _cam != null:
-		_cam.offset = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * max_offset * strength
+		_cam.offset = _jitter * max_offset * _trauma * _trauma

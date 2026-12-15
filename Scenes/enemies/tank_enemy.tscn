@@ -13,5 +13,7 @@ points = 30
 scale = Vector2(0.68, 0.68)
 texture = ExtResource("2")
 
+; Hitbox derived from the shipped alpha mask by tools/gen_enemy_collision.py
+; (coverage 0.99, phantom 0.00). Do not hand-edit: re-run the tool.
 [node name="shape" parent="." index="1"]
-polygon = PackedVector2Array(0, -24, 18, -12, 22, 10, 12, 24, -12, 24, -22, 10, -18, -12)
+polygon = PackedVector2Array(0.000, -19.720, 9.520, -14.960, 10.880, -12.240, 13.600, -12.240, 15.640, -10.200, 15.640, -3.400, 12.920, -0.680, 12.240, 8.840, 8.160, 17.680, -8.160, 17.680, -12.240, 8.840, -12.920, -0.680, -15.640, -3.400, -14.960, -11.560, -10.880, -12.240, -9.520, -14.960)

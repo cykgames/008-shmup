@@ -54,19 +54,36 @@ func _ready() -> void:
 	add_to_group("pool_manager")
 	_root = get_parent()
 	# key, scene, max_live, prewarm, particle_cost
-	_add("bullet", bullet_scene, 72, 48, 0)
-	_add("enemy_simple", enemy_simple_scene, 12, 8, 0)
-	_add("enemy_weaver", enemy_weaver_scene, 10, 6, 0)
-	_add("enemy_tank", enemy_tank_scene, 6, 4, 0)
-	_add("meteor_big", meteor_big_scene, 12, 10, 0)
-	_add("meteor_medium", meteor_medium_scene, 20, 16, 0)
-	_add("meteor_small", meteor_small_scene, 24, 20, 0)
-	_add("pickup_health", pickup_health_scene, 6, 4, 0)
-	_add("pickup_energy", pickup_energy_scene, 6, 4, 0)
-	_add("explosion", explosion_scene, 6, 4, 96)
-	_add("spark", spark_scene, 10, 6, 24)
-	_add("muzzle_flash", muzzle_flash_scene, 12, 8, 16)
-	_add("info_text", info_text_scene, 24, 16, 0)
+	#
+	# prewarm == max_live for every pool whose working set the game actually
+	# reaches. That is deliberate: the W6 gate asserts *zero* fresh
+	# instantiations in a steady-state window, and any pool prewarmed below its
+	# real working set legitimately grows inside that window (W6 review
+	# CODE HIGH-1: explosion prewarm 4 vs a working set of 5-6 made the release
+	# gate RED). Prewarm is progressive (PREWARM_BATCH per frame), so the whole
+	# table is built inside ~0.7 s of the first gameplay frame and scene load
+	# time is unaffected.
+	#
+	# meteor_big must cover the largest authored wave cap (WaveDirector
+	# "Stone Rain" = 34) -- at the previous cap of 12 every denial fell through
+	# PoolUtil's fallback to instantiate()+queue_free(), which is the churn this
+	# pass exists to remove (W6 review PERF F1 / CODE MEDIUM-1).
+	_add("bullet", bullet_scene, 72, 64, 0)
+	_add("enemy_simple", enemy_simple_scene, 12, 12, 0)
+	_add("enemy_weaver", enemy_weaver_scene, 10, 10, 0)
+	_add("enemy_tank", enemy_tank_scene, 6, 6, 0)
+	_add("meteor_big", meteor_big_scene, 40, 40, 0)
+	_add("meteor_medium", meteor_medium_scene, 20, 20, 0)
+	_add("meteor_small", meteor_small_scene, 24, 24, 0)
+	_add("pickup_health", pickup_health_scene, 6, 6, 0)
+	_add("pickup_energy", pickup_energy_scene, 6, 6, 0)
+	# FX: 6*96 + 8*24 + 10*16 = 928 charge at full occupancy vs a 900 budget,
+	# so the budget branch in acquire() is the binding limit (it used to be
+	# unreachable because the per-pool caps bound first -- W6 review PERF F6).
+	_add("explosion", explosion_scene, 6, 6, 96)
+	_add("spark", spark_scene, 8, 8, 24)
+	_add("muzzle_flash", muzzle_flash_scene, 10, 10, 16)
+	_add("info_text", info_text_scene, 24, 24, 0)
 
 func _add(key: String, scene: PackedScene, max_live: int, prewarm: int, cost: int) -> void:
 	var pool := ObjectPool.new()
@@ -80,6 +97,18 @@ func _add(key: String, scene: PackedScene, max_live: int, prewarm: int, cost: in
 
 func pool_for(key: String) -> ObjectPool:
 	return _pools.get(key)
+
+func has_pool(key: String) -> bool:
+	return _pools.has(key)
+
+## Particle charge currently held by live FX instances, and the budget it is
+## charged against. Exposed as methods so the W6 gate reads exactly the values
+## acquire() enforces instead of re-deriving them from the exports.
+func live_particles() -> int:
+	return fx_live
+
+func fx_budget() -> int:
+	return fx_particle_budget
 
 func pool_keys() -> Array[String]:
 	var keys: Array[String] = []
@@ -116,13 +145,32 @@ func release_node(node: Node) -> void:
 		node.queue_free()
 		return
 	if bool(node.get_meta("pool_fx", false)):
-		fx_live = maxi(0, fx_live - pool.particle_cost)
 		node.set_meta("pool_fx", false)
+		# Only refund while the node is still counted live: release_all() has
+		# already refunded the whole budget, and a late release_node() on a
+		# parked node must not subtract a second time.
+		if bool(node.get_meta(ObjectPool.META_LIVE, false)):
+			fx_live = maxi(0, fx_live - pool.particle_cost)
 	pool.release(node)
 
 func release_all() -> void:
 	for pool in _order:
 		pool.release_all()
+	# Every live FX instance just went back to its pool, so no particle charge
+	# is outstanding any more. ObjectPool.release() cannot refund per node from
+	# here (the pool does not own the budget), so without this the budget leaked
+	# upward across restarts and the W6 gate's tightened-budget probe started
+	# from a non-zero baseline and was denied on its very first acquire
+	# (W6 review PERF F6).
+	fx_live = 0
+
+## Largest number of instances any single pool may ever hold. The W6 gate uses
+## this to prove the meteor pool can cover the biggest authored wave demand
+## (W6 review PERF F1: waves asked for up to 34 rocks while the pool was capped
+## at 12, so every denial churned a fresh instantiate + queue_free).
+func pool_max_live(key: String) -> int:
+	var pool = _pools.get(key, null)
+	return 0 if pool == null else int(pool.get("max_live"))
 
 func total_created() -> int:
 	var n := 0
@@ -151,7 +199,15 @@ func alloc_peak() -> int:
 func reset_alloc_peak() -> void:
 	_alloc_peak = 0
 	for pool in _order:
-		pool.end_frame()
+		pool.reset_window()
+
+## Total fresh instantiations that bypassed the pools entirely (PoolUtil's
+## no-pool fallback path). Reported next to alloc_peak() so the W6 gate cannot
+## be green while the game churns un-pooled nodes -- the meteor pool
+## saturation bug (W6 review PERF F1) was invisible precisely because this
+## path never touched ObjectPool counters.
+func total_fallback_instantiates() -> int:
+	return PoolUtil.fallback_instantiates
 
 # ------------------------------------------------------------------ frame tick
 

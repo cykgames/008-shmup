@@ -10,10 +10,31 @@ extends ParallaxBackground
 ## The old node was named parallax_back with layer = -1 and
 ## scroll_ignore_camera_zoom = true; both are kept so the backdrop still
 ## renders behind everything and still ignores the 1.8x camera zoom.
+##
+## W6 review fixes folded into this file:
+##  * SCENE DEFECT-1 / VISUAL F-01 -- KIND_NEBULA used to `load()` the base
+##    game's back.png and ignore its seed, so themes 0/3/4 shared ONE bitmap and
+##    differed only by modulate (a hue swap), at 1.0% of white luminance. The
+##    kind is now a seeded procedural sheet: distinct pixels per seed and a
+##    floor on composite luminance.
+##  * SCENE DEFECT-3 / VISUAL F-04 -- the dust grid's defining lines were
+##    authored at 5.5% alpha, which the theme tint dropped to 2.5-3.0% on a 1-px
+##    line: invisible. Raised above the visibility threshold.
+##  * VISUAL F-10 -- _disc() accumulated alpha while overwriting RGB, destroying
+##    the shading the helpers exist to build. Now a real source-over blend.
+##  * VISUAL F-05 / F-06 -- offset_x/offset_y were read but never authored, and
+##    the planet/debris mirror spacing ignored `scale`, so "bigger" planets were
+##    not rarer. Both honoured now.
+##  * SCENE DEFECT-6 -- the menu has no camera movement, so the backdrop was a
+##    frozen plate; ambient_drift gives it slow parallax life everywhere.
+##  * SCENE DEFECT-2 -- layer_signatures() exposes per-layer *pixel* statistics
+##    (texture identity, pixel hash, mean alpha, mean luminance) so the W6 gate
+##    can assert on what is rendered instead of on the kind-label bookkeeping.
 
 class_name BackgroundDirector
 
 const TILE := 512
+const NEBULA_GEN_SIZE := 128
 const PLANET_MIRROR := Vector2(1180, 1560)
 const DEBRIS_MIRROR := Vector2(760, 980)
 
@@ -23,10 +44,27 @@ var _theme_index := 0
 var _kinds: Array[String] = []
 var _speeds: Array[float] = []
 
+## Slow constant scroll (world px/s). The menu runs this node with no camera
+## movement at all, so without a drift the title backdrop is a still image.
+@export var ambient_drift := Vector2(-6.0, 3.5)
+
+## Accumulated ambient scroll, added to each layer's authored motion_offset.
+var _drift := Vector2.ZERO
+
 func _ready() -> void:
 	layer = -1
 	scroll_ignore_camera_zoom = true
 	apply_theme(0)
+
+func _process(delta: float) -> void:
+	# Drift is applied to each layer's motion_offset rather than the background's
+	# scroll_offset: ParallaxBackground recomputes scroll_offset from the camera
+	# every internal frame, so writing it from a script is not observable (the
+	# menu has no camera at all, and the gate measured 0.00 px of movement).
+	_drift += ambient_drift * delta
+	for child in get_children():
+		if child is ParallaxLayer and child.has_meta("base_offset"):
+			(child as ParallaxLayer).motion_offset = child.get_meta("base_offset") + _drift
 
 # ---------------------------------------------------------------- public API
 
@@ -61,6 +99,107 @@ func fingerprint() -> String:
 	sorted.sort()
 	return ";".join(sorted)
 
+## Per-layer *rendered* statistics for the W6 gate. Each entry:
+##   kind, tex_id (Object ID -> catches one shared texture instance),
+##   pixhash (content hash of a 32x32 downsample -> catches two instances of
+##   the same bitmap), w/h, mean_a, mean_lum, cover (fraction of pixels with
+##   alpha > 0.02), modulate_a, scale.
+## The previous gate read only layer_kinds(), a string array copied from the
+## theme table, so a mutation that rendered three identical bitmaps still
+## reported "6 structurally different kinds" (W6 review SCENE DEFECT-2).
+func layer_signatures() -> Array:
+	var out: Array = []
+	for child in get_children():
+		var sprite := _tile_of(child)
+		if sprite == null or sprite.texture == null:
+			continue
+		var img: Image = sprite.texture.get_image()
+		var rec := {
+			"kind": String(child.name).replace("layer_", ""),
+			"tex_id": sprite.texture.get_instance_id(),
+			"pixhash": 0,
+			"w": 0, "h": 0,
+			"mean_a": 0.0, "mean_lum": 0.0, "cover": 0.0,
+			"modulate_a": sprite.modulate.a,
+			"scale": sprite.scale.x,
+		}
+		if img != null:
+			var s := _image_stats(img)
+			rec["pixhash"] = int(s["hash"])
+			rec["w"] = img.get_width()
+			rec["h"] = img.get_height()
+			rec["mean_a"] = float(s["mean_a"])
+			rec["mean_lum"] = float(s["mean_lum"])
+			rec["cover"] = float(s["cover"])
+			# Composite numbers: what actually reaches the framebuffer.
+			rec["eff_mean_lum"] = float(s["mean_lum"]) * float(s["mean_a"]) \
+				* sprite.modulate.a
+			rec["eff_line_a"] = float(s["mean_a"]) * sprite.modulate.a
+			# Contrast of the ink itself (covered pixels only) after modulate:
+			# the number a sparse line layer is actually judged by.
+			rec["eff_cov_lum"] = float(s["cov_lum"]) * sprite.modulate.a
+			rec["cov_a"] = float(s["cov_a"])
+		out.append(rec)
+	return out
+
+static func _tile_of(layer: Node) -> Sprite2D:
+	for c in layer.get_children():
+		if c is Sprite2D:
+			return c as Sprite2D
+	return null
+
+## 32x32 downsampled statistics + content hash of an image (CPU side, no GPU
+## read-back: every texture here was built from an Image we still hold).
+static func _image_stats(img: Image) -> Dictionary:
+	var n := 32
+	var sum_a := 0.0
+	var sum_lum := 0.0
+	var covered := 0
+	var h := 2166136261
+	for j in n:
+		var y := int(float(j) / float(n) * float(img.get_height()))
+		for i in n:
+			var x := int(float(i) / float(n) * float(img.get_width()))
+			var c := img.get_pixel(x, y)
+			sum_a += c.a
+			var l := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+			sum_lum += l * c.a
+			if c.a > 0.02:
+				covered += 1
+			h = (h ^ int(c.r * 255.0)) * 16777619
+			h = (h ^ int(c.g * 255.0)) * 16777619
+			h = (h ^ int(c.b * 255.0)) * 16777619
+			h = (h ^ int(c.a * 255.0)) * 16777619
+			h = h & 0x7FFFFFFF
+	var total := float(n * n)
+	var cov_a := 0.0
+	var cov_lum := 0.0
+	if covered > 0:
+		# Mean over *covered* pixels only. A sparse layer (a 1-px grid line every
+		# 64 px) has a near-zero whole-tile mean yet a bright line; judging its
+		# visibility by the tile mean made the dust-grid check measure density
+		# instead of contrast.
+		var cs := 0.0
+		var cls := 0.0
+		for j in n:
+			var y := int(float(j) / float(n) * float(img.get_height()))
+			for i in n:
+				var x := int(float(i) / float(n) * float(img.get_width()))
+				var c := img.get_pixel(x, y)
+				if c.a > 0.02:
+					cs += c.a
+					cls += (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * c.a
+		cov_a = cs / float(covered)
+		cov_lum = cls / float(covered)
+	return {
+		"hash": h,
+		"mean_a": sum_a / total,
+		"mean_lum": sum_lum / total,
+		"cover": float(covered) / total,
+		"cov_a": cov_a,
+		"cov_lum": cov_lum,
+	}
+
 static func kind_catalog() -> Array[String]:
 	return BackgroundThemes.kind_catalog()
 
@@ -81,14 +220,18 @@ func _build_layer(spec: Dictionary) -> void:
 	sprite.texture = _texture_for(kind, int(spec["seed"]))
 	var tile_size := sprite.texture.get_size() * scale_v
 	if kind == BackgroundThemes.KIND_PLANET:
-		layer.motion_mirroring = PLANET_MIRROR
+		# Mirror spacing scales with the sprite: a 60 % larger planet must also
+		# appear less often, otherwise "bigger" reads as "same field, fatter"
+		# (W6 review VISUAL F-06).
+		layer.motion_mirroring = PLANET_MIRROR * Vector2(scale_v, scale_v)
 	elif kind == BackgroundThemes.KIND_DEBRIS:
-		layer.motion_mirroring = DEBRIS_MIRROR
+		layer.motion_mirroring = DEBRIS_MIRROR * Vector2(scale_v, scale_v)
 	else:
 		layer.motion_mirroring = Vector2(tile_size.x, tile_size.y)
 	layer.motion_offset = Vector2(
 		fmod(float(spec.get("offset_x", 0)), layer.motion_mirroring.x),
 		fmod(float(spec.get("offset_y", 0)), layer.motion_mirroring.y))
+	layer.set_meta("base_offset", layer.motion_offset)
 
 	layer.add_child(sprite)
 	add_child(layer)
@@ -97,12 +240,12 @@ func _build_layer(spec: Dictionary) -> void:
 
 static func _texture_for(kind: String, seed: int) -> Texture2D:
 	var cache_key := kind + ":" + str(seed)
-	if _tex_cache.has(cache_key):
+	if _tex_cache.has(cache_key) and is_instance_valid(_tex_cache[cache_key]):
 		return _tex_cache[cache_key]
 	var tex: Texture2D = null
 	match kind:
 		BackgroundThemes.KIND_NEBULA:
-			tex = load("res://Sprites/back.png")
+			tex = ImageTexture.create_from_image(_nebula_tile(seed))
 		BackgroundThemes.KIND_STAR_POINTS:
 			tex = ImageTexture.create_from_image(_star_tile(seed, 150, 0.8, 2.4, false))
 		BackgroundThemes.KIND_STAR_STREAKS:
@@ -144,8 +287,24 @@ static func _disc(img: Image, cx: int, cy: int, radius: float, col: Color) -> vo
 			var x := posmod(cx + dx, w)
 			var y := posmod(cy + dy, h)
 			var old := img.get_pixel(x, y)
-			var na := clampf(old.a + a, 0.0, 1.0)
-			img.set_pixel(x, y, Color(col.r, col.g, col.b, na))
+			var na := minf(old.a + a, 1.0)
+			if na <= 0.0001:
+				img.set_pixel(x, y, Color(col.r, col.g, col.b, 0.0))
+				continue
+			# Source-over on RGB as well as alpha. The old code wrote the new
+			# colour straight over the destination while only accumulating
+			# alpha, so every later disc erased the shading drawn before it
+			# (W6 review VISUAL F-10: debris rocks came out as flat two-tone
+			# blobs and the planet's limb darkening was clipped).
+			var w_new := a / na
+			var w_old := old.a * (1.0 - a) / na
+			var tot := w_new + w_old
+			if tot <= 0.0:
+				tot = 1.0
+			img.set_pixel(x, y, Color(
+				(old.r * w_old + col.r * w_new) / tot,
+				(old.g * w_old + col.g * w_new) / tot,
+				(old.b * w_old + col.b * w_new) / tot, na))
 
 static func _star_tile(seed: int, count: int, rmin: float, rmax: float, streaks: bool) -> Image:
 	var img := _blank(TILE)
@@ -166,12 +325,97 @@ static func _star_tile(seed: int, count: int, rmin: float, rmax: float, streaks:
 					Color(col.r, col.g, col.b, 0.22 * fade * fade))
 	return img
 
-## Sensor-grid dust: faint orthogonal lines + intersection pips + ticks.
+## Periodic (tileable) value-noise lattice for one FBM octave.
+static func _noise_lattice(rng: RandomNumberGenerator, n: int) -> PackedFloat32Array:
+	var g := PackedFloat32Array()
+	g.resize(n * n)
+	for i in g.size():
+		g[i] = rng.randf()
+	return g
+
+static func _noise_sample(g: PackedFloat32Array, n: int, u: float, v: float) -> float:
+	# u,v in [0,1); the lattice wraps, so the tile is seamless in both axes.
+	var fx := u * float(n)
+	var fy := v * float(n)
+	var x0 := int(floorf(fx)) % n
+	var y0 := int(floorf(fy)) % n
+	var x1 := (x0 + 1) % n
+	var y1 := (y0 + 1) % n
+	var tx := fx - floorf(fx)
+	var ty := fy - floorf(fy)
+	tx = tx * tx * (3.0 - 2.0 * tx)
+	ty = ty * ty * (3.0 - 2.0 * ty)
+	var a: float = g[y0 * n + x0]
+	var b: float = g[y0 * n + x1]
+	var c: float = g[y1 * n + x0]
+	var d: float = g[y1 * n + x1]
+	return lerp(lerp(a, b, tx), lerp(c, d, tx), ty)
+
+## Nebula sheet: seeded FBM clouds with dust lanes and embedded hot spots.
+##
+## Generated at NEBULA_GEN_SIZE and upscaled to TILE so a theme switch stays
+## inside the ~25 ms/frame budget (the full 512^2 x 4-octave loop in GDScript
+## costs a visible hitch). Periodic lattices keep the tile seamless.
+static func _nebula_tile(seed: int) -> Image:
+	var size := NEBULA_GEN_SIZE
+	var img := _blank(size)
+	var rng := _rng(seed)
+	# Per-seed palette: this is the whole point of the fix -- three nebula
+	# themes must be three different fields, not one bitmap tinted three ways.
+	var hue := rng.randf()
+	var deep := Color.from_hsv(fposmod(hue + 0.62, 1.0), 0.62, 0.34)
+	var body := Color.from_hsv(fposmod(hue, 1.0), 0.58, 0.86)
+	var hot := Color.from_hsv(fposmod(hue + 0.11, 1.0), 0.34, 1.00)
+	var lattices: Array = []
+	var oct_n := [4, 8, 16, 32]
+	for n in oct_n:
+		lattices.append(_noise_lattice(rng, int(n)))
+	var warp := _noise_lattice(rng, 8)
+	for y in size:
+		var v := float(y) / float(size)
+		for x in size:
+			var u := float(x) / float(size)
+			# Domain warp breaks up the octopus look of plain FBM cheaply.
+			var wu := fposmod(u + (_noise_sample(warp, 8, u, v) - 0.5) * 0.10, 1.0)
+			var wv := fposmod(v + (_noise_sample(warp, 8, u, v) - 0.5) * 0.10, 1.0)
+			var f := 0.0
+			var amp := 0.55
+			var norm := 0.0
+			for o in lattices.size():
+				var g: PackedFloat32Array = lattices[o]
+				f += amp * _noise_sample(g, int(oct_n[o]), wu, wv)
+				norm += amp
+				amp *= 0.52
+			f /= norm
+			# Cloud body with dark dust lanes carved into the low end, and a
+			# hard floor on alpha so the layer is never the ~1 %-of-white plate
+			# the back.png version produced (W6 review VISUAL F-01).
+			var t := clampf((f - 0.22) / 0.66, 0.0, 1.0)
+			t = t * t * (3.0 - 2.0 * t)
+			var lane := 1.0 - 0.55 * (1.0 - clampf((f - 0.05) / 0.30, 0.0, 1.0))
+			var col := deep.lerp(body, t).lerp(hot, clampf((t - 0.72) / 0.28, 0.0, 1.0) * 0.75)
+			col *= lane
+			var a := clampf(0.34 + 0.66 * t, 0.0, 1.0)
+			img.set_pixel(x, y, Color(col.r, col.g, col.b, a))
+	for _i in 26:
+		var sx := rng.randi_range(0, size - 1)
+		var sy := rng.randi_range(0, size - 1)
+		_disc(img, sx, sy, rng.randf_range(0.7, 1.9),
+			Color(1.0, 0.95, 0.86, rng.randf_range(0.5, 1.0)))
+	img.resize(TILE, TILE, Image.INTERPOLATE_BILINEAR)
+	return img
+
+## Sensor-grid dust: orthogonal lines + intersection pips + ticks.
+##
+## The lines *are* this kind -- at the previous 0.055 alpha the theme tint
+## (0.45-0.55) left 2.5-3.0 % on a 1-px line over a ~1 %-luminance backdrop, so
+## the grid was arithmetically invisible and two themes silently lost a layer
+## (W6 review SCENE DEFECT-3 / VISUAL F-04). 0.26 composites to 0.12-0.14.
 static func _grid_tile(seed: int) -> Image:
 	var img := _blank(TILE)
 	var rng := _rng(seed)
 	var step := 64
-	var line := Color(0.65, 0.9, 0.95, 0.055)
+	var line := Color(0.65, 0.9, 0.95, 0.26)
 	for x in range(0, TILE, step):
 		for y in TILE:
 			img.set_pixel(x, y, line)
@@ -180,11 +424,11 @@ static func _grid_tile(seed: int) -> Image:
 			img.set_pixel(x, y, line)
 	for gx in range(0, TILE, step):
 		for gy in range(0, TILE, step):
-			_disc(img, gx, gy, 2.2, Color(0.8, 1.0, 1.0, 0.30))
+			_disc(img, gx, gy, 2.6, Color(0.8, 1.0, 1.0, 0.42))
 	for _i in 26:
 		var tx := rng.randi_range(0, TILE - 1)
 		var ty := rng.randi_range(0, TILE - 1)
-		_disc(img, tx, ty, rng.randf_range(0.6, 1.4), Color(0.7, 0.95, 0.9, 0.22))
+		_disc(img, tx, ty, rng.randf_range(0.6, 1.4), Color(0.7, 0.95, 0.9, 0.30))
 	return img
 
 ## Far gas giant with limb darkening, terminator and banded clouds.

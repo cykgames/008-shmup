@@ -37,10 +37,14 @@ func _get_spawn_position():
 		return get_window().size / 2
 
 func despawn_meteors():
-	# Iterate a copy: destroy() erases from `meteors` mid-loop.
-	for meteor in meteors.duplicate():
+	# Reverse index loop: destroy() erases from `meteors` mid-iteration, and the
+	# previous `for meteor in meteors.duplicate()` allocated a fresh Array every
+	# single physics frame (up to 60 allocations/s in the steady state this pass
+	# claims is allocation-free -- W6 review PERF F4 / CODE MEDIUM-3).
+	for i in range(meteors.size() - 1, -1, -1):
+		var meteor = meteors[i]
 		if not is_instance_valid(meteor):
-			meteors.erase(meteor)
+			meteors.remove_at(i)
 			continue
 		if meteor.position.distance_squared_to(_get_spawn_position()) > max_meteor_distance_squared:
 			meteor.destroy()
@@ -48,6 +52,10 @@ func despawn_meteors():
 func spawn_meteors():
 	if meteors.size() >= max_meteors:
 		return
+	# Big rocks only, matching the baseline spawner: medium/small exist purely
+	# as shatter fragments (Meteor.shatter_to_pieces). PoolManager sizes the
+	# meteor_big pool to the largest authored wave cap so this request is served
+	# by the pool instead of by PoolUtil's instantiate() fallback.
 	var meteor := PoolUtil.spawn(self, "meteor_big", meteor_scene, get_parent())
 	if meteor == null:
 		return

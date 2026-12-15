@@ -4,6 +4,18 @@ class_name PoolUtil
 ## every spawn/despawn site keeps working when no pool manager exists (the
 ## main_menu scene runs MeteorManager without pools).
 
+## Fallback-path counters. A pool denial that falls through to the
+## instantiate() below never touches ObjectPool.created / alloc_this_frame, so
+## without these the W6 allocation gate is blind to the single largest
+## allocation source in the game (W6 review PERF F1: a saturated meteor_big
+## pool produced +100 un-pooled instantiates in a 3000-frame soak while
+## alloc_peak() reported 0). The gate asserts fallback_instantiates is flat in
+## its steady-state window.
+static var fallback_instantiates := 0
+static var fallback_live := 0
+
+const META_FALLBACK := "pool_fallback"
+
 static func manager(node: Node) -> Node:
 	if node == null or not node.is_inside_tree():
 		return null
@@ -23,7 +35,10 @@ static func spawn(node: Node, key: String, fallback: PackedScene, parent: Node =
 	if host == null:
 		return null
 	var fresh: Node = fallback.instantiate()
+	fresh.set_meta(META_FALLBACK, true)
 	host.add_child(fresh)
+	fallback_instantiates += 1
+	fallback_live += 1
 	return fresh
 
 ## Spawn a purely cosmetic FX: returns null when the particle budget denied it
@@ -46,6 +61,9 @@ static func despawn(node: Node) -> void:
 		return
 	if bool(node.get_meta("pool_live", false)):
 		return
+	if bool(node.get_meta(META_FALLBACK, false)):
+		node.remove_meta(META_FALLBACK)
+		fallback_live = maxi(0, fallback_live - 1)
 	node.queue_free()
 
 ## True while `node` is a live, in-tree instance. A released pooled body stays

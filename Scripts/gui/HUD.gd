@@ -23,8 +23,6 @@ var _wave_tween: Tween
 var _popups: Array[Label] = []
 var _popup_tweens: Array = []
 var _popup_next := 0
-var _last_score := 0
-var _tick := 0
 
 ## Fixed popup pool size -- score_popup_pool_size() is asserted by the W6 test.
 const SCORE_POPUP_COUNT := 8
@@ -103,10 +101,11 @@ func _build_score_popups():
 func _process(_delta):
 	if player != null and is_instance_valid(player):
 		player.move_input = _joy.output
-	_tick += 1
-	if DisplayServer.get_name() == "headless" and _tick % 600 == 0:
-		print("HUDREPORT score=", player.score, " health=", player.health,
-			" energy=", player.energy, " pos=", player.position)
+	# W6 review CODE LOW-3: a "HUDREPORT" debug print used to run here every 600
+	# frames and dereferenced player.score/health/energy/position *outside* the
+	# is_instance_valid() guard above, so a freed player errored on it. Debug
+	# telemetry belongs in the harness (tools/headless_test.gd), not in shipped
+	# gameplay code.
 
 ## Joystick touch routing (002-obby proven): the disc is MOUSE_FILTER_IGNORE,
 ## the finger is tracked ANYWHERE on screen. emulate_touch_from_mouse makes
@@ -154,11 +153,19 @@ func get_energy():
 	return energy.value
 
 func set_score(value):
+	# W6 review VISUAL F-09: this used to call pop_score() on every gain, so one
+	# kill produced three simultaneous readouts -- the world-space "+10P" popup
+	# at the wreck (Enemy.gd / Meteor.gd, the base game's feedback), a second
+	# "+10" floating under the score label, and the label itself ticking. The
+	# HUD popup is now reserved for run-level events (wave bonuses, announced by
+	# WaveDirector via announce_score); kill feedback stays in the world.
 	score.text = str(value)
-	var gained := int(value) - _last_score
-	if gained > 0:
-		pop_score(gained)
-	_last_score = int(value)
+
+## Run-level score event: floats "+N" under the score column. Deliberately not
+## wired to set_score() -- see the note above.
+func announce_score(amount: int) -> void:
+	if amount > 0:
+		pop_score(amount)
 
 func get_score():
 	return int(score.text)
@@ -192,7 +199,10 @@ func pop_score(amount: int) -> void:
 		var rect: Rect2 = score.get_global_rect()
 		anchor = Vector2(rect.position.x, rect.end.y + 26.0)
 	lbl.text = "+" + str(amount)
-	lbl.position = anchor + Vector2(randf_range(-40.0, 60.0), randf_range(0.0, 34.0))
+	# Jitter only to the right: the score column starts at the right edge of the
+	# bar column, and the previous -40..60 range pushed popups on top of the
+	# hull/energy bars at z_index 12 (W6 review VISUAL F-09).
+	lbl.position = anchor + Vector2(randf_range(0.0, 60.0), randf_range(0.0, 34.0))
 	lbl.modulate.a = 1.0
 	lbl.visible = true
 	var tw := create_tween()
@@ -201,6 +211,16 @@ func pop_score(amount: int) -> void:
 	tw.tween_property(lbl, "modulate:a", 0.0, 0.9).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(func() -> void: lbl.visible = false)
 	_popup_tweens[idx] = tw
+
+## Number of score popups currently on screen. Test-support accessor: the W6
+## gate uses it to prove a plain score change no longer spawns a third "+N"
+## readout on top of the world-space kill popup (W6 review VISUAL F-09).
+func active_popups() -> int:
+	var n := 0
+	for lbl in _popups:
+		if lbl != null and lbl.visible:
+			n += 1
+	return n
 
 func score_popup_pool_size() -> int:
 	return _popups.size()

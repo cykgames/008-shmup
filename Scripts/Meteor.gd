@@ -20,16 +20,11 @@ const Bullet = preload("res://Scripts/Bullet.gd")
 #VARS
 var speed = Vector2(0, 0)
 var meteor_manager = null
-## Container the pool spawns siblings into. Captured while this rock is still
-## in the tree: explode() releases the rock, after which get_parent() is null.
-var _root: Node = null
 
+## Group membership only. Velocity is NOT set here: _ready() is a first-tree-entry
+## hook, and ObjectPool now re-fires it via request_ready() on every re-acquire,
+## but the authoritative per-spawn state belongs in setup() (see below).
 func _ready():
-	# Velocity is assigned directly rather than with apply_impulse(): the pool
-	# un-freezes bodies with set_deferred (physics flush), so an impulse issued
-	# here would hit a still-frozen body and be discarded.
-	linear_velocity = Vector2(randf_range(-10, 10), randf_range(-10, 10)) * 30
-	angular_velocity = randf_range(-1.5, 1.5)
 	add_to_group("aim_targets")
 
 ## Groups survive remove_child, so a pooled rock must leave aim_targets when
@@ -37,13 +32,26 @@ func _ready():
 func _exit_tree():
 	remove_from_group("aim_targets")
 
+## Full per-spawn reset. W6 review DIFFICULTY HIGH-1: the random velocity used
+## to live in _ready(), which Godot 4 does not re-run on pool re-entry, while
+## ObjectPool._activate() zeroes the body -- so every recycled rock was parked
+## at 0 px/s and the field became a motionless minefield that followed the
+## player (scripted pilot: 1 death / 4 runs, score 1/4 of baseline). Velocity
+## randomisation therefore lives here, on the re-acquire path.
 func setup(pos, meteor_mgr, dist = 0):
 	self.meteor_manager = meteor_mgr
 	self.meteor_manager.add_meteor(self)
-	_root = get_parent()
 	position = pos
 	rotation_degrees = randi() % 360
 	move_local_y(-dist)
+	# Velocity is assigned directly rather than with apply_impulse(): the pool
+	# un-freezes bodies with set_deferred (physics flush), so an impulse issued
+	# here would hit a still-frozen body and be discarded. The /mass keeps the
+	# baseline speed envelope (impulse/mass: big 300, medium 600, small 1200
+	# px/s per axis) that the W6 direct assignment had silently halved/quartered.
+	var m := maxf(mass, 0.05)
+	linear_velocity = Vector2(randf_range(-10, 10), randf_range(-10, 10)) * 30.0 / m
+	angular_velocity = randf_range(-1.5, 1.5)
 
 func _on_meteor_body_entered(body):
 	if not PoolUtil.is_live(self):

@@ -8,10 +8,17 @@ class_name ObjectPool
 ## churn. Here a node is instantiated at most max_live times per key; after
 ## that the pool only moves nodes in and out of the scene tree.
 ##
-## Lifecycle: acquire() -> node is added to spawn_root (node._ready() runs, so
-## entity scripts re-resolve their references on every reuse); release(node) ->
+## Lifecycle: acquire() -> node is added to spawn_root; release(node) ->
 ## node is deactivated immediately and detached on the next deferred tick
 ## (never detach a body from inside its own physics callback).
+##
+## Re-entry gotcha (W6 review HIGH-2): Godot 4 does NOT call _ready() again
+## when a node leaves and re-enters the tree, so an entity that resolved its
+## references or group membership in _ready() kept stale/empty state for the
+## rest of the run -- recycled hostiles silently left Player's auto-aim group.
+## _activate() therefore calls Node.request_ready() before every add_child(),
+## which makes the documented "entity scripts re-resolve on every reuse"
+## contract actually hold. Entity scripts must keep _ready() idempotent.
 ##
 ## Counters (created / reused / denials / alloc_this_frame) are what the W6
 ## structural test asserts on -- created must stop growing in steady state.
@@ -64,6 +71,12 @@ func prewarm_one() -> void:
 
 
 func acquire() -> Node:
+	# A restart or a scene teardown can race an acquire: _spawn_root is the
+	# only parent we know how to attach to, so deny cleanly instead of
+	# dereferencing a freed container (LOW-5).
+	if _closed or _spawn_root == null or not is_instance_valid(_spawn_root):
+		denials += 1
+		return null
 	var node: Node = null
 	while not _free.is_empty() and node == null:
 		# Pop through a Variant: reading a dangling instance straight into a
@@ -105,6 +118,8 @@ func release(node: Node) -> void:
 
 
 func release_all() -> void:
+	if _spawn_root == null or not is_instance_valid(_spawn_root):
+		return
 	for child in _spawn_root.get_children():
 		# pool_key must match: PoolManager.release_all() calls this on every
 		# pool, and without the key check each pool would swallow every managed
@@ -129,6 +144,15 @@ func clear() -> void:
 
 func end_frame() -> void:
 	alloc_this_frame = 0
+
+
+## Start a fresh measurement window: clears the per-frame counter *and* the
+## high-water mark, so max_alloc_per_frame means "since the last reset" and can
+## be compared against a windowed assertion (it used to be a lifetime
+## high-water, which read as a contradiction of alloc_peak() == 0).
+func reset_window() -> void:
+	alloc_this_frame = 0
+	max_alloc_per_frame = 0
 
 
 func _make() -> Node:
@@ -181,6 +205,11 @@ func _capture(node: Node) -> Dictionary:
 ## therefore applied with set_deferred(); plain property writes (velocity,
 ## visible, process flags) are safe immediately and stay immediate.
 func _activate(node: Node) -> void:
+	# Godot 4 skips _ready() on re-entry; without this an entity that joined
+	# aim_targets / enemies in _ready() stays out of those groups forever once
+	# it has been released once (Player auto-aim then ignores every recycled
+	# hostile). Safe because every pooled _ready() is idempotent.
+	node.request_ready()
 	var d: Dictionary = node.get_meta(META_DEFAULTS, {})
 	if node is CanvasItem:
 		(node as CanvasItem).visible = bool(d.get("visible", true))

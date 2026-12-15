@@ -4,7 +4,11 @@ extends Node2D
 ## Despawn is driven by a life timer rather than the audio `finished` signal,
 ## which never fires under the headless/dummy audio driver.
 
-@export var lifetime := 0.8
+## Real burst length is particle lifetime 1.2 / speed_scale 2.25 = 0.533 s, so
+## the previous 0.8 s held every pool slot (and its 96-particle budget claim)
+## ~50 % longer than the explosion was on screen -- the binding constraint on
+## the 6-slot explosion pool (W6 review VISUAL F-11).
+@export var lifetime := 0.56
 
 var _t := 0.0
 var _done := false
@@ -34,4 +38,10 @@ func _retire():
 		return
 	_done = true
 	$explosion_particles.emitting = false
+	# Stop the jingle on the way out: the pool detaches this node immediately,
+	# and an AudioStreamPlayer2D left playing keeps its bus voice (and its
+	# AudioStreamPlayback) alive -- 11 live players were measured at t=1800 with
+	# only 6 explosion slots, i.e. one leaked playback per burst
+	# (W6 review PERF F10).
+	$explosion_sound.stop()
 	PoolUtil.despawn(self)

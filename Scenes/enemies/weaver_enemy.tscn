@@ -15,5 +15,7 @@ weave_period = 2.2
 scale = Vector2(0.45, 0.45)
 texture = ExtResource("2")
 
+; Hitbox derived from the shipped alpha mask by tools/gen_enemy_collision.py
+; (coverage 0.95, phantom 0.04). Do not hand-edit: re-run the tool.
 [node name="shape" parent="." index="1"]
-polygon = PackedVector2Array(0, -15, 5, -6, 13, 4, 13, 12, 5, 9, 0, 13, -5, 9, -13, 12, -13, 4, -5, -6)
+polygon = PackedVector2Array(0.000, -9.000, 2.700, -3.150, 8.100, 0.000, 10.800, 0.000, 11.700, 0.900, 12.600, 2.250, 10.800, 4.500, 9.000, 4.500, 7.650, 0.900, 3.150, -0.900, 2.250, 3.150, 2.250, 7.200, 0.000, 4.500, -2.250, 7.200, -2.250, 3.150, -3.150, -0.900, -7.650, 0.450, -8.100, 3.150, -9.000, 4.500, -10.800, 4.500, -12.600, 2.250, -11.700, 0.900, -10.800, 0.000, -8.100, 0.000, -2.700, -3.150)
