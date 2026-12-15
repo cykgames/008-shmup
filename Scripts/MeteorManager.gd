@@ -1,10 +1,21 @@
 extends Node
+## Meteor spawner / bookkeeping (008-shmup).
+##
+## W6 fixes two long-standing problems here:
+##  * the base version instantiated a new rock on *every physics tick* until
+##    the cap was reached and queue_free()d it on death -- now rocks come from
+##    the meteor_* pools, so a full 50-rock field costs zero allocations;
+##  * despawn_meteors() erased from `meteors` while iterating it (skipped
+##    entries, occasional stale index) -- it now iterates a copy.
+##
+## max_meteors is authored per wave by WaveDirector and is capped at the
+## baseline 50 by tools/w6_polish_test.gd.
 
 #SCENES
 @export var meteor_scene: PackedScene
 
 #EXPORT
-@export var max_meteor_distance_squared: int = 1500*1500
+@export var max_meteor_distance_squared: int = 1500 * 1500
 @export var min_meteor_distance: int = 900
 @export var max_meteors: int = 50
 
@@ -26,20 +37,37 @@ func _get_spawn_position():
 		return get_window().size / 2
 
 func despawn_meteors():
-	for meteor in meteors:
+	# Iterate a copy: destroy() erases from `meteors` mid-loop.
+	for meteor in meteors.duplicate():
+		if not is_instance_valid(meteor):
+			meteors.erase(meteor)
+			continue
 		if meteor.position.distance_squared_to(_get_spawn_position()) > max_meteor_distance_squared:
 			meteor.destroy()
 
 func spawn_meteors():
-	if meteors.size() < max_meteors:
-		var meteor = meteor_scene.instantiate()
-		var distance = randi() % 100 + min_meteor_distance
-		meteor.setup(_get_spawn_position(), self, distance)
-		get_parent().add_child(meteor)
-		
+	if meteors.size() >= max_meteors:
+		return
+	var meteor := PoolUtil.spawn(self, "meteor_big", meteor_scene, get_parent())
+	if meteor == null:
+		return
+	var distance = randi() % 100 + min_meteor_distance
+	meteor.call("setup", _get_spawn_position(), self, distance)
+
 func remove_meteor(meteor):
 	meteors.erase(meteor)
-	
+
+## Deferred entry point for a big rock breaking up: the shatter happens inside
+## a body_entered signal, and adding a physics body while the server flushes
+## queries is rejected, so Meteor.gd hands the piece list here and it runs on
+## the next idle frame (the manager is always in the tree, the rock is not).
+func spawn_pooled_at(pieces: Array, at: Vector2) -> void:
+	for piece in pieces:
+		var meteor := PoolUtil.spawn(self, String(piece[0]), piece[1], get_parent())
+		if meteor == null:
+			continue
+		meteor.call("setup", at, self)
+
 func add_meteor(meteor):
 	meteors.append(meteor)
 
@@ -48,3 +76,4 @@ func restart():
 	# Iterate a copy: destroy() erases from `meteors` mid-loop.
 	for meteor in meteors.duplicate():
 		meteor.destroy()
+	meteors.clear()

@@ -1,0 +1,17 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://Scenes/enemies/enemy.tscn" id="1"]
+[ext_resource type="Texture2D" path="res://Sprites/enemies/enemyTank.png" id="2"]
+
+[node name="tank_enemy" instance=ExtResource("1")]
+speed = 2.0
+move_pattern = &"hold"
+hp = 3
+points = 30
+
+[node name="sprite" parent="." index="0"]
+scale = Vector2(0.68, 0.68)
+texture = ExtResource("2")
+
+[node name="shape" parent="." index="1"]
+polygon = PackedVector2Array(0, -24, 18, -12, 22, 10, 12, 24, -12, 24, -22, 10, -18, -12)

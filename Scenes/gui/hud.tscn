@@ -23,6 +23,7 @@ layout_mode = 2
 [node name="vbox_left" type="VBoxContainer" parent="container/hbox_main"]
 layout_mode = 2
 size_flags_horizontal = 3
+theme_override_constants/separation = 2
 
 [node name="health" type="TextureProgressBar" parent="container/hbox_main/vbox_left"]
 layout_mode = 2
@@ -30,11 +31,27 @@ value = 100.0
 texture_under = ExtResource("2")
 texture_progress = ExtResource("3")
 
+[node name="health_label" type="Label" parent="container/hbox_main/vbox_left"]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("6")
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_outline_color = Color(0.04, 0.05, 0.1, 0.9)
+theme_override_constants/outline_size = 5
+text = "HULL 100"
+
 [node name="energy" type="TextureProgressBar" parent="container/hbox_main/vbox_left"]
 layout_mode = 2
 value = 100.0
 texture_under = ExtResource("4")
 texture_progress = ExtResource("5")
+
+[node name="energy_label" type="Label" parent="container/hbox_main/vbox_left"]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("6")
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_outline_color = Color(0.04, 0.05, 0.1, 0.9)
+theme_override_constants/outline_size = 5
+text = "ENERGY 100"
 
 [node name="vbox_right" type="VBoxContainer" parent="container/hbox_main"]
 layout_mode = 2
@@ -46,3 +63,24 @@ theme_override_fonts/font = ExtResource("6")
 theme_override_font_sizes/font_size = 24
 text = "0"
 uppercase = true
+
+[node name="wave_banner" type="Label" parent="."]
+visible = false
+z_index = 10
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -300.0
+offset_top = 170.0
+offset_right = 300.0
+offset_bottom = 236.0
+theme_override_fonts/font = ExtResource("6")
+theme_override_font_sizes/font_size = 38
+theme_override_colors/font_color = Color(0.92, 0.97, 1, 1)
+theme_override_colors/font_outline_color = Color(0.03, 0.05, 0.12, 0.9)
+theme_override_constants/outline_size = 8
+text = ""
+horizontal_alignment = 1
+vertical_alignment = 1
+uppercase = true
+mouse_filter = 2

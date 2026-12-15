@@ -49,3 +49,24 @@
   (https://github.com/cykgames/002-obby, author cykbot9).
 - HUD touch-routing pattern, Android export preset shape, and
   `tools/gen_audio.py` also originate from 002-obby / 001-parkour tooling.
+
+## W6 polish pass (2026-12-15)
+
+New art added by this pass — **self-authored, CC0 1.0 Universal** (no
+third-party rights involved, generated from code, no asset pack bytes):
+
+- `Sprites/enemies/enemyWeaver.png`, `Sprites/enemies/enemyTank.png` — 64×64
+  RGBA silhouettes drawn by `tools/gen_enemy_textures.py` (Pillow, dev-time
+  only; the script is the source of truth and re-generates both files
+  byte-for-byte). Released as CC0:
+  https://creativecommons.org/publicdomain/zero/1.0/
+- Every other visual in this pass is procedural: the parallax/nebula backdrop
+  layers are `Polygon2D` / `Line2D` / `GPUParticles2D` built in
+  `Scripts/BackgroundThemes.gd`, muzzle flash and spark FX reuse the existing
+  CC0 `Sprites/particle.png`, and the HUD bars reuse the existing Kenney
+  `Sprites/hud/*` textures. No new image, audio or font bytes beyond the two
+  PNGs above (885 B compressed in the APK).
+- Verification tooling: `tools/w6_polish_test.gd/.tscn` + `tools/run_w6.py`
+  (structural gate; excluded from the exported APK via
+  `export_presets.cfg:exclude_filter="tools/*"`, which also drops the
+  pre-existing `tools/headless_test.tscn` harness from the shipped package).

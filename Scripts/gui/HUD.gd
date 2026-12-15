@@ -3,6 +3,11 @@ extends CanvasLayer
 ## Player signals in main.tscn) and adds the 002-obby touch layer: anchored
 ## left joystick (finger tracked anywhere via _unhandled_input), a pause
 ## button, and a red death flash. Feeds player.move_input every frame.
+##
+## W6 polish adds: numeric hull/energy read-outs next to the bars (the bars
+## alone are unreadable at 1.8x zoom), a wave banner driven by WaveDirector,
+## and a fixed-size pool of floating "+N" score popups -- the popup pool is
+## recycled round-robin with tweens, so a scoring streak allocates nothing.
 
 var health
 var energy
@@ -11,7 +16,18 @@ var score
 var _joy: Joystick
 var _pause_button: Button
 var _flash: ColorRect
+var _health_label: Label
+var _energy_label: Label
+var _wave_banner: Label
+var _wave_tween: Tween
+var _popups: Array[Label] = []
+var _popup_tweens: Array = []
+var _popup_next := 0
+var _last_score := 0
 var _tick := 0
+
+## Fixed popup pool size -- score_popup_pool_size() is asserted by the W6 test.
+const SCORE_POPUP_COUNT := 8
 
 @onready var player = get_parent().get_node("player")
 
@@ -22,7 +38,13 @@ func _ready():
 	health = find_child("health")
 	energy = find_child("energy")
 	score = find_child("score")
+	_health_label = find_child("health_label") as Label
+	_energy_label = find_child("energy_label") as Label
+	_wave_banner = find_child("wave_banner") as Label
 	_build_touch_ui()
+	_build_score_popups()
+	set_health(health.value)
+	set_energy(energy.value)
 
 func _build_touch_ui():
 	# Anchored joystick (bottom-left), identical footprint to 002-obby.
@@ -60,6 +82,24 @@ func _build_touch_ui():
 	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_flash)
 
+## Pre-built floating score labels. Created once at HUD build time and reused
+## round-robin; nothing in the scoring path allocates after this.
+func _build_score_popups():
+	var font := load("res://Fonts/Comfortaa-Bold.ttf")
+	for _i in SCORE_POPUP_COUNT:
+		var lbl := Label.new()
+		lbl.add_theme_font_override("font", font)
+		lbl.add_theme_font_size_override("font_size", 22)
+		lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.45))
+		lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.85))
+		lbl.add_theme_constant_override("outline_size", 6)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.visible = false
+		lbl.z_index = 12
+		add_child(lbl)
+		_popups.append(lbl)
+		_popup_tweens.append(null)
+
 func _process(_delta):
 	if player != null and is_instance_valid(player):
 		player.move_input = _joy.output
@@ -93,21 +133,77 @@ func _on_pause_pressed():
 
 func set_health(value):
 	health.value = value
+	if _health_label != null:
+		var low: bool = value <= 30.0
+		_health_label.text = "HULL " + str(int(value))
+		_health_label.modulate = Color(1.0, 0.42, 0.36) if low else Color(1, 1, 1)
+		health.modulate = Color(1.0, 0.62, 0.55) if low else Color(1, 1, 1)
 
 func get_health():
 	return health.value
 
 func set_energy(value):
 	energy.value = value
+	if _energy_label != null:
+		var dry: bool = value <= 20.0
+		_energy_label.text = "ENERGY " + str(int(value))
+		_energy_label.modulate = Color(1.0, 0.72, 0.30) if dry else Color(0.85, 0.95, 1.0)
+		energy.modulate = Color(1.0, 0.80, 0.40) if dry else Color(1, 1, 1)
 
 func get_energy():
 	return energy.value
 
 func set_score(value):
 	score.text = str(value)
+	var gained := int(value) - _last_score
+	if gained > 0:
+		pop_score(gained)
+	_last_score = int(value)
 
 func get_score():
 	return int(score.text)
+
+## Wave banner announced by WaveDirector on every theme/mix change.
+func show_wave(title: String) -> void:
+	if _wave_banner == null:
+		return
+	_wave_banner.text = title
+	_wave_banner.visible = true
+	_wave_banner.modulate.a = 0.0
+	if _wave_tween != null and _wave_tween.is_valid():
+		_wave_tween.kill()
+	_wave_tween = create_tween()
+	_wave_tween.tween_property(_wave_banner, "modulate:a", 1.0, 0.45)
+	_wave_tween.tween_interval(1.6)
+	_wave_tween.tween_property(_wave_banner, "modulate:a", 0.0, 0.8)
+
+## Reuse one of the pre-built popup labels (round-robin) and animate it.
+func pop_score(amount: int) -> void:
+	if _popups.is_empty():
+		return
+	var idx := _popup_next % _popups.size()
+	_popup_next += 1
+	var lbl := _popups[idx]
+	var old: Tween = _popup_tweens[idx]
+	if old != null and old.is_valid():
+		old.kill()
+	var anchor := Vector2(24.0, 150.0)
+	if score != null:
+		var rect: Rect2 = score.get_global_rect()
+		anchor = Vector2(rect.position.x, rect.end.y + 26.0)
+	lbl.text = "+" + str(amount)
+	lbl.position = anchor + Vector2(randf_range(-40.0, 60.0), randf_range(0.0, 34.0))
+	lbl.modulate.a = 1.0
+	lbl.visible = true
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(lbl, "position:y", lbl.position.y - 56.0, 0.9)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.9).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(func() -> void: lbl.visible = false)
+	_popup_tweens[idx] = tw
+
+func score_popup_pool_size() -> int:
+	return _popups.size()
 
 func _on_player_health_changed(h):
 	set_health(h)

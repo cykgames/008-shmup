@@ -1,0 +1,19 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://Scenes/enemies/enemy.tscn" id="1"]
+[ext_resource type="Texture2D" path="res://Sprites/enemies/enemyWeaver.png" id="2"]
+
+[node name="weaver_enemy" instance=ExtResource("1")]
+speed = 4.0
+move_pattern = &"weave"
+hp = 1
+points = 15
+weave_amplitude = 130.0
+weave_period = 2.2
+
+[node name="sprite" parent="." index="0"]
+scale = Vector2(0.45, 0.45)
+texture = ExtResource("2")
+
+[node name="shape" parent="." index="1"]
+polygon = PackedVector2Array(0, -15, 5, -6, 13, 4, 13, 12, 5, 9, 0, 13, -5, 9, -13, 12, -13, 4, -5, -6)

@@ -1,20 +1,22 @@
-[gd_scene load_steps=7 format=3 uid="uid://burbmdksh5rnm"]
+[gd_scene load_steps=8 format=3 uid="uid://burbmdksh5rnm"]
 
 [ext_resource type="Script" path="res://Scripts/gui/MainMenu.gd" id="1"]
 [ext_resource type="Script" path="res://Scripts/MeteorManager.gd" id="3"]
 [ext_resource type="PackedScene" uid="uid://cta2ufskrhoeq" path="res://Scenes/meteors/big_meteor.tscn" id="4"]
-[ext_resource type="Texture2D" uid="uid://cvlbi51mtg0qv" path="res://Sprites/back.png" id="4_pmr3b"]
-[ext_resource type="FontFile" path="res://Fonts/Comfortaa-Bold.ttf" id="5"]
-[ext_resource type="PackedScene" uid="uid://dck8xg0ihkr0d" path="res://Scenes/gui/settings_sub.tscn" id="6"]
+[ext_resource type="Script" path="res://Scripts/BackgroundDirector.gd" id="5"]
+[ext_resource type="FontFile" path="res://Fonts/Comfortaa-Bold.ttf" id="6"]
+[ext_resource type="PackedScene" uid="uid://dck8xg0ihkr0d" path="res://Scenes/gui/settings_sub.tscn" id="7"]
 
 [node name="main_menu" type="CanvasLayer"]
 script = ExtResource("1")
+menu_theme = 1
 
 [node name="back" type="Node" parent="."]
 
-[node name="sprite" type="Sprite2D" parent="back"]
-position = Vector2(1024, 767)
-texture = ExtResource("4_pmr3b")
+[node name="background" type="ParallaxBackground" parent="back"]
+layer = -1
+scroll_ignore_camera_zoom = true
+script = ExtResource("5")
 
 [node name="meteor_manager" type="Node" parent="back"]
 script = ExtResource("3")
@@ -31,7 +33,7 @@ anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = -760.0
+offset_top = -820.0
 offset_bottom = -48.0
 grow_horizontal = 2
 grow_vertical = 0
@@ -43,9 +45,17 @@ theme_override_constants/separation = 18
 
 [node name="title" type="Label" parent="menu/vbox"]
 layout_mode = 2
-theme_override_fonts/font = ExtResource("5")
+theme_override_fonts/font = ExtResource("6")
 theme_override_font_sizes/font_size = 44
 text = "SPACE SHOOTER"
+horizontal_alignment = 1
+
+[node name="best_score" type="Label" parent="menu/vbox"]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("6")
+theme_override_font_sizes/font_size = 22
+theme_override_colors/font_color = Color(1, 0.9, 0.55, 1)
+text = "Best: 0"
 horizontal_alignment = 1
 
 [node name="play" type="Button" parent="menu/vbox"]
@@ -69,15 +79,24 @@ size_flags_horizontal = 4
 theme_override_font_sizes/font_size = 30
 text = "Quit"
 
+[node name="howto" type="Label" parent="menu/vbox"]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("6")
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(0.85, 0.92, 1, 0.8)
+text = "Left thumb steers - the ship aims and fires itself"
+horizontal_alignment = 1
+autowrap_mode = 3
+
 [node name="author" type="Label" parent="menu/vbox"]
 layout_mode = 2
-theme_override_fonts/font = ExtResource("5")
+theme_override_fonts/font = ExtResource("6")
 theme_override_font_sizes/font_size = 16
 theme_override_colors/font_color = Color(1, 1, 1, 0.55)
 text = "by cykbot4"
 horizontal_alignment = 1
 
-[node name="settings_sub" parent="." instance=ExtResource("6")]
+[node name="settings_sub" parent="." instance=ExtResource("7")]
 visible = false
 
 [connection signal="pressed" from="menu/vbox/play" to="." method="_on_play_pressed"]

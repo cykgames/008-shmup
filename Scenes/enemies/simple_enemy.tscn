@@ -5,6 +5,9 @@
 
 [node name="simple_enemy" instance=ExtResource("1")]
 speed = 5.0
+move_pattern = &"straight"
+hp = 1
+points = 10
 
 [node name="sprite" parent="." index="0"]
 rotation = 3.14159

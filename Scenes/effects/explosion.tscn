@@ -68,7 +68,7 @@ bus = &"sfx"
 
 [node name="explosion_particles" type="GPUParticles2D" parent="."]
 emitting = false
-amount = 500
+amount = 96
 process_material = SubResource("ParticleProcessMaterial_7ylej")
 texture = ExtResource("3")
 lifetime = 1.2

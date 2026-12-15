@@ -26,8 +26,15 @@ func game_over(final_score):
 	is_game_over = true
 	get_tree().paused = true
 	var game_over = game_over_scene.instantiate()
-	game_over.setup(final_score)
+	game_over.setup(final_score, _wave_label())
 	get_parent().add_child(game_over)
+
+## Which wave the run ended on, reported on the game-over card.
+func _wave_label() -> String:
+	var director := get_parent().get_node_or_null("wave_director")
+	if director != null and director.has_method("current_wave_name"):
+		return String(director.call("current_wave_name"))
+	return ""
 
 func _on_player_death(final_score):
 	game_over(final_score)
