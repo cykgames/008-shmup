@@ -1,0 +1,43 @@
+VERDICT: PASS WITH PERFORMANCE CAVEATS — pooling reaches zero fresh node instantiates during the measured 300-frame steady-state soak; nebula generation is split into bounded 8-row jobs, but measured worst job on this host was 17.205 ms (not the documented ~3 ms), and non-nebula textures are still built synchronously in one frame (largest isolated build: planet_far 17.205 ms). Post-prewarm theme switches reuse all cached textures (0 identity changes), while rebuilding layer nodes. 155-gate PASS, 3/3 deterministic repeat.
+
+# W6 SHMUP strict re-review R2.2 — performance
+
+## Scope / evidence
+- Target checkout: `008-shmup` HEAD `62ccd4ae724d18c66ff9fc0e2fbe3770da19935d` (requested `62ccd4a`); read-only review. No tracked source changes made; report is the only repo file written. `git diff --check` clean and tracked working tree clean at completion.
+- Requested critique `W6_SHMUP_critique_2_perf.md` was not found at repo root/docs or in searched project tree, so individual critique statements could not be confirmed verbatim. Review checks requested criteria and relevant code/delta directly.
+- Commit delta examined: `c27aa2f..62ccd4a`: 7 changed paths; performance-relevant changes are `Scripts/BackgroundDirector.gd` (+124/-25), `Scripts/ScreenShake.gd` (budget 26→45), `tools/w6_polish_test.gd` (+77), plus deletion of `Sprites/back.png` and its `.import` metadata. `Scripts/PoolManager.gd`, `Scripts/ObjectPool.gd`, and `Scripts/PoolUtil.gd` are unchanged from c27aa2f.
+- Repro command: `set GODOT_BIN=C:\Users\chunyin.kung\tools\godot-4.7.2\Godot_v4.7.2-stable_win64_console.exe && python tools\run_w6.py --repeat 3` from repo root. Also ran `python tools\run_w6.py --full` once.
+
+## Results — quantitative
+
+| Check | Measurement | Result |
+|---|---:|---|
+| 155 W6 gate | 155/155 each run, 0 script errors, exit 0 | PASS |
+| Repeated determinism | 3 runs, 1 distinct signature | PASS |
+| steady-state pooled fresh instantiates | 0 / 300 measured frames | PASS |
+| unpooled fallback instantiates | 0 / 300 measured frames | PASS |
+| peak fresh instantiates in any measured frame | 0 | PASS |
+| reuse | +192 / measurement window, 0 denials | PASS |
+| total pooled objects after warmup | 236 | PASS |
+| game test scene metrics | nodes=251, sprites=49, particles=3, lights=22; load 71–81 ms across repeat | measured |
+| script-only runtime cold theme build (0..4) | 69.637, 20.151, 18.178, 81.331, 96.215 ms | caveat: one synchronous apply call can exceed 16.7 ms |
+| prewarm job drain (synchronous script probe, 17 uncached keys) | 62 jobs, total CPU 271.013 ms; maximum single job 17.205 ms (`planet_far:51`); cache=17, pending=false | sliced nebula; non-nebula build is one-shot and exceeds a 16.7 ms frame on this host |
+| post-warm all-theme switch (5 switches) | 0.099, 0.041, 0.027, 0.034, 0.033 ms; cache 17→17; changed texture IDs=0 | PASS; node surgery only in measured probe |
+| final test scene count probe (after 600 warmup + 300 steered frames) | nodes=230, canvas items=197, sprites=44, particles=4, lights2d=19, distinct textures=12 | final dynamic snapshot; counts differ with runtime phase from gate’s W6_METRICS snapshot |
+
+Gate details from the repeated run: load_ms 71/68/81; stable determinism signature `seed=20261216 new_instantiates=0 new_fallback=0 peak=0 reused=+192 denials=+0 peak_player_speed=284.7`. Full W6 run also reports `fx_overflow_denied requested=40 spawned=5 denials=35`, confirming the FX pool budget path is exercised.
+
+## Code verification
+
+- Pooling: `Scripts/ObjectPool.gd:46-59,154-169` enforces `max_live`, reuses `_free` nodes, and is the sole scene instantiate helper (`_make`). The 300-frame gate directly measures `total_created`, `PoolUtil.fallback_instantiates`, and per-frame `alloc_peak`: `tools/w6_polish_test.gd:128-190`. `PoolUtil.gd:18-43` counts fallback instantiations, including pool exhaustion. Numeric evidence shows **zero fresh node instantiation** in this test window and no pool denials; this is strong evidence for the tested saturated gameplay window, not a universal proof for every untested runtime path or that all GDScript/engine internal allocations are zero.
+- Nebula slicing: `Scripts/BackgroundDirector.gd:24-29` sets `PREWARM_ROWS_PER_FRAME=8`; `:81-84` calls one prewarm step per process frame; `:105-134` renders `[y,y+8)` bands and makes texture only after row 128. Thus each nebula needs 16 row-band calls and cannot be fully generated as one 128-row call from this path. Probe saw 62 total jobs/steps for 17 unique theme keys and max individual operation 17.205 ms. Important caveat: `_step_prewarm` at `:105-119` builds each non-nebula kind in one call; the observed 17.205 ms planet build was a single non-nebula prewarm operation. The `~3 ms` comment at `:24-27, :96-101` is not borne out by this host’s measured maximum and is not a hard budget guarantee.
+- Theme-switch churn: `apply_theme()` at `Scripts/BackgroundDirector.gd:148-158` removes/frees current layer nodes and reconstructs them. `_build_layer()` at `:276-303` allocates a `ParallaxLayer` + `Sprite2D` each layer, but gets texture through `_texture_for()` `:305-312`, which returns valid cached `Texture2D` instances; generation/cache insert only on miss. Probe recorded 17 texture cache entries before and after five theme changes, and identical IDs for every cached entry (0 texture replacements). Hence no texture recreation/churn after prewarm; layer node allocation/free does occur by design (typically 3–4 layer and 3–4 sprite nodes per switch).
+- Runtime counts: gate’s own `W6_METRICS` is `nodes=251 sprites=49 particles=3 lights=22` (1 full + 3 repeated runs). A separate actual main-scene traversal after warmup/soak found 230 total nodes, 197 `CanvasItem`s, 44 sprites, 4 particles, 19 PointLight2D and 12 distinct `Texture2D` IDs. Do **not** compare these as identical snapshots: test instrumentation counts at an earlier/different point in its scene/harness flow; count includes pooled nodes depending on state. User-provided db72e2d baseline is main-scene `nodes=60 canvas_items=49 sprites=11 particles=1 lights2d=1 textures=4`; no matching baseline checkout/assets gate was run here. Against the specified user baseline the steady-state live population has materially increased (expected due pooling + layered background/effects): gate peak counts +191 nodes, +38 sprites, +2 particles, +21 lights; custom later snapshot +170 nodes, +148 canvas items, +33 sprites, +3 particles, +18 lights, +8 textures. Gate count is the fairest similar instrumentation if its baseline equivalent is available; the delta underscores larger scene footprint but does not itself prove a frame-time regression.
+
+## Baseline / comparison limitations
+- `db72e2d` was supplied as the original dirty-head baseline and metrics by requester. That revision does not contain `tools/run_w6.py`; attempted to run that gate in a db72e2d worktree, failed as expected because the file was absent, then removed that temporary worktree. Thus no same-harness old-vs-new cold-prewarm comparison is claimed.
+- Checked `c27aa2f` intermediate gate: 148/148 PASS (older version lacks the 7 later checks including nebula prewarm, HUD stretch, shake updates). For cold generation values, retained implementation/doc comments identify old one-shot nebula at 53.6–73.7 ms per nebula theme; this reviewer did not remeasure old commit source independently. Final code cold script probe above measures theme rebuilds, not a full-device displayed-frame latency test.
+- No GPU-backed renderer profile, exported/mobile build profiling, or whole-process allocation profiler was run. Godot was `--headless` 4.7.2; performance timings are host-specific. Report covers node `PackedScene.instantiate` churn and texture identity, not allocator byte counts / RenderingServer texture upload timings.
+
+## Conclusion / follow-up
+Pooling and post-prewarm texture reuse pass the requested measurable conditions. Gate is stable 155/155 across 3 repeats. Strict performance verdict has caveats rather than unconditional pass: one-shot cold theme creation is expensive (max 96.215 ms in the isolated theme probe), and warmup contains a 17.205 ms non-nebula build, so cold path can exceed a 60 fps frame budget; the nebula row slice itself was not the measured maximum. If a strict sub-16.7 ms prewarm budget is required, slice expensive planet/debris/star/grid construction too, or move texture preparation to a load-screen/thread-safe worker; verify using frame-time capture on the target renderer/device. Theme-switch postwarm calls were <0.1 ms in the probe and had zero texture identity churn.
