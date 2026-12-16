@@ -52,6 +52,8 @@ var _fire_cooldown := 0.0
 ## until the reload cycle refills it to 100 (base timer restarted on every
 ## shot, which starved autofire down to ~1 shot/s -- redesigned here).
 var _overheated := false
+## Per-sound generation counters for _play_one_shot's deferred stop (see there).
+var _oneshot_gen := {}
 
 func _ready():
 	# Meteor/Enemy resolve the player through this group instead of a hardcoded
@@ -168,7 +170,50 @@ func _enter_overheat():
 	is_energy_reloading = false
 	$energy_timer.start()
 	if !$no_energy_sound.playing:
-		$no_energy_sound.play()
+		_play_one_shot($no_energy_sound)
+
+## Play a one-shot feedback sound and schedule its stop once the stream's own
+## length has elapsed. Under the headless/dummy audio driver `finished` never
+## fires, so an unstopped one-shot keeps `playing` true (blocking a retrigger)
+## and keeps its AudioStreamPlayback -- and the stream reference it holds --
+## alive. Stopping after the length clears `playing` so the next overheat/crash
+## can retrigger, and lets the audio server release the playback. A real audio
+## run is unaffected: the stream has already finished by then, so stop() is a
+## no-op. The generation counter makes the deferred stop a no-op if the sound
+## was retriggered meanwhile, so a fresh sound is never cut off. The deferred
+## stop alone is not enough at process exit: the audio server can still hold the
+## playback when the exit-time resource check runs, so _exit_tree() also stops
+## these one-shots and drops their stream reference (see there).
+func _play_one_shot(sound: AudioStreamPlayer2D) -> void:
+	sound.play()
+	var gen: int = _oneshot_gen.get(sound, 0) + 1
+	_oneshot_gen[sound] = gen
+	var stream := sound.stream
+	if stream == null:
+		return
+	var dur := stream.get_length()
+	if dur <= 0.0:
+		return
+	get_tree().create_timer(dur).timeout.connect(
+			_oneshot_stop.bind(sound, gen), CONNECT_ONE_SHOT)
+
+func _oneshot_stop(sound: AudioStreamPlayer2D, gen: int) -> void:
+	if is_instance_valid(sound) and _oneshot_gen.get(sound, 0) == gen and sound.playing:
+		sound.stop()
+
+## Tree teardown (process exit / scene free). The deferred one-shot stop above
+## is timing-dependent: the audio server may still hold the playback -- and the
+## Ogg stream reference it keeps alive -- when the exit-time resource check
+## runs, printing "Resource still in use" for crash.ogg / pepSound1.ogg. Stop
+## the one-shots and drop the stream reference here so the exit-time check sees
+## a clean cache. The player node is never removed from the tree mid-run (death
+## only pauses and overlays the game-over card), so nulling the stream here is
+## safe; a scene reload frees this node and instantiates a fresh one.
+func _exit_tree():
+	$no_energy_sound.stop()
+	$crash_sound.stop()
+	$no_energy_sound.stream = null
+	$crash_sound.stream = null
 
 func start_turbine():
 	if ! $turbine_sound.playing:
@@ -210,7 +255,7 @@ func add_score(amount):
 
 func _on_player_body_entered(body):
 	if body is Meteor && ! $crash_sound.playing:
-		$crash_sound.play()
+		_play_one_shot($crash_sound)
 		var crash_velocity = clamp((body.linear_velocity - linear_velocity).length(), 0, 800) / 800
 		var health_penalty = floor(lerp(0, 30, crash_velocity * body.mass))
 		if health_penalty > 0:
