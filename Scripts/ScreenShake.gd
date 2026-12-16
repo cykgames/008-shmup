@@ -25,7 +25,11 @@ class_name ScreenShake
 @export var max_offset := 26.0
 @export var decay := 1.4
 ## Shake "pixels" available per second of real time.
-@export var budget_per_second := 26.0
+## W6 review N-03: 26.0 equalled max_single_request, so five kills inside one
+## second drained the whole pool and a player crash in the same second got
+## take = 0 -- no shake at all. 45.0 keeps the hard cap the previous round
+## asked for while leaving crash headroom after a kill chain.
+@export var budget_per_second := 45.0
 ## Largest single request that is honoured.
 @export var max_single_request := 26.0
 ## How often the shake retargets, in Hz. Below the render rate on purpose: the

@@ -22,7 +22,7 @@
   license **CC0 1.0 Universal** (public domain dedication, no attribution
   required; credited here as good practice):
   - `Sprites/playerShip1_orange.png`, `Sprites/enemies/enemyBlack1.png`,
-    `Sprites/laserRed01.png`, `Sprites/back.png`, `Sprites/particle.png`
+    `Sprites/laserRed01.png`, `Sprites/particle.png`
   - `Sprites/meteors/*`, `Sprites/pickups/*`, `Sprites/hud/*`
   - Kenney asset packs: https://kenney.nl/assets/space-shooter
 
@@ -61,8 +61,9 @@ third-party rights involved, generated from code, no asset pack bytes):
   byte-for-byte). Released as CC0:
   https://creativecommons.org/publicdomain/zero/1.0/
 - Every other visual in this pass is procedural: the parallax/nebula backdrop
-  layers are `Polygon2D` / `Line2D` / `GPUParticles2D` built in
-  `Scripts/BackgroundThemes.gd`, muzzle flash and spark FX reuse the existing
+  layers are procedurally generated `ImageTexture` tiles on
+  `ParallaxLayer`/`Sprite2D`, built in `Scripts/BackgroundDirector.gd`;
+  muzzle flash and spark FX reuse the existing
   CC0 `Sprites/particle.png`, and the HUD bars reuse the existing Kenney
   `Sprites/hud/*` textures. No new image, audio or font bytes beyond the two
   PNGs above (885 B compressed in the APK).

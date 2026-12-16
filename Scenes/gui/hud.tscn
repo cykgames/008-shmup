@@ -27,6 +27,13 @@ theme_override_constants/separation = 2
 
 [node name="health" type="TextureProgressBar" parent="container/hbox_main/vbox_left"]
 layout_mode = 2
+size_flags_horizontal = 0
+custom_minimum_size = Vector2(297, 39)
+nine_patch_stretch = true
+stretch_margin_left = 10
+stretch_margin_top = 10
+stretch_margin_right = 10
+stretch_margin_bottom = 10
 value = 100.0
 texture_under = ExtResource("2")
 texture_progress = ExtResource("3")
@@ -41,6 +48,13 @@ text = "HULL 100"
 
 [node name="energy" type="TextureProgressBar" parent="container/hbox_main/vbox_left"]
 layout_mode = 2
+size_flags_horizontal = 0
+custom_minimum_size = Vector2(186, 30)
+nine_patch_stretch = true
+stretch_margin_left = 8
+stretch_margin_top = 8
+stretch_margin_right = 8
+stretch_margin_bottom = 8
 value = 100.0
 texture_under = ExtResource("4")
 texture_progress = ExtResource("5")

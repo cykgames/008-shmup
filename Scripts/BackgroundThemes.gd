@@ -10,8 +10,8 @@ class_name BackgroundThemes
 ## least four structurally different kinds, so "same scene, different hue"
 ## cannot pass.
 ##
-## All textures are generated procedurally at runtime from the existing CC0
-## particle.png / back.png (or pure pixel maths), so no new art bytes ship.
+## All backdrop textures are generated procedurally at runtime from pure pixel
+## maths, so no new art bytes ship.
 
 const KIND_NEBULA := "nebula_sheet"
 const KIND_STAR_POINTS := "star_points"

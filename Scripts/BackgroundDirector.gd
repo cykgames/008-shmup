@@ -30,6 +30,10 @@ extends ParallaxBackground
 ##  * SCENE DEFECT-2 -- layer_signatures() exposes per-layer *pixel* statistics
 ##    (texture identity, pixel hash, mean alpha, mean luminance) so the W6 gate
 ##    can assert on what is rendered instead of on the kind-label bookkeeping.
+##  * W6 review N-01 -- the first nebula build cost 54-74 ms of GDScript and
+##    landed mid-game at the wave banner. Every texture used by any theme is
+##    now prewarmed from _ready() in frame slices (the menu carries this node),
+##    so apply_theme() on a wave change only pays node surgery.
 
 class_name BackgroundDirector
 
@@ -37,12 +41,22 @@ const TILE := 512
 const NEBULA_GEN_SIZE := 128
 const PLANET_MIRROR := Vector2(1180, 1560)
 const DEBRIS_MIRROR := Vector2(760, 980)
+## Rows of the nebula FBM loop paid per frame during the menu prewarm. The
+## full 128-row build costs ~50 ms in GDScript; 8 rows keeps each slice near
+## 3 ms (W6 review N-01).
+const PREWARM_ROWS_PER_FRAME := 8
 
 static var _tex_cache: Dictionary = {}
 
 var _theme_index := 0
 var _kinds: Array[String] = []
 var _speeds: Array[float] = []
+
+## Frame-sliced prewarm state (W6 review N-01). _prewarm_queue holds the
+## "kind:seed" cache keys not yet built; _prewarm_job is the nebula job
+## currently being sliced row-band by row-band.
+var _prewarm_queue: Array[String] = []
+var _prewarm_job: Dictionary = {}
 
 ## Slow constant scroll (world px/s). The menu runs this node with no camera
 ## movement at all, so without a drift the title backdrop is a still image.
@@ -55,6 +69,7 @@ func _ready() -> void:
 	layer = -1
 	scroll_ignore_camera_zoom = true
 	apply_theme(0)
+	_queue_prewarm()
 
 func _process(delta: float) -> void:
 	# Drift is applied to each layer's motion_offset rather than the background's
@@ -65,6 +80,55 @@ func _process(delta: float) -> void:
 	for child in get_children():
 		if child is ParallaxLayer and child.has_meta("base_offset"):
 			(child as ParallaxLayer).motion_offset = child.get_meta("base_offset") + _drift
+	_step_prewarm()
+
+# ------------------------------------------------------- frame-sliced prewarm
+
+## True while any theme texture is still waiting to be generated. The W6 gate
+## waits for this to clear before timing apply_theme().
+func prewarm_pending() -> bool:
+	return not _prewarm_queue.is_empty() or not _prewarm_job.is_empty()
+
+## Queue every texture key used by any theme that is not cached yet. The menu
+## scene carries this node, so the whole queue drains while the title screen
+## is up -- long before a wave change can call apply_theme() (N-01).
+func _queue_prewarm() -> void:
+	_prewarm_queue.clear()
+	for theme in BackgroundThemes.THEMES:
+		for spec in theme["layers"]:
+			var key := String(spec["kind"]) + ":" + str(int(spec["seed"]))
+			if _tex_cache.has(key) and is_instance_valid(_tex_cache[key]):
+				continue
+			if not _prewarm_queue.has(key):
+				_prewarm_queue.append(key)
+
+## Pay one slice of the queue per frame. Nebula seeds are sliced row-band by
+## row-band (~3 ms/frame); the cheap kinds (stars, grid, planet, debris) build
+## in one shot -- the menu absorbs a few ms, never a 50 ms block.
+func _step_prewarm() -> void:
+	if _prewarm_job.is_empty():
+		while not _prewarm_queue.is_empty():
+			var key: String = _prewarm_queue.pop_front()
+			if _tex_cache.has(key) and is_instance_valid(_tex_cache[key]):
+				continue
+			var kind := key.get_slice(":", 0)
+			var seed := int(key.get_slice(":", 1))
+			if kind == BackgroundThemes.KIND_NEBULA:
+				_prewarm_job = _nebula_begin(seed)
+			else:
+				_tex_cache[key] = _build_texture(kind, seed)
+			break
+	if _prewarm_job.is_empty():
+		return
+	var y0: int = int(_prewarm_job["y"])
+	var y1: int = mini(y0 + PREWARM_ROWS_PER_FRAME, NEBULA_GEN_SIZE)
+	_nebula_rows(_prewarm_job, y0, y1)
+	_prewarm_job["y"] = y1
+	if y1 >= NEBULA_GEN_SIZE:
+		var tex := ImageTexture.create_from_image(_nebula_finish(_prewarm_job))
+		_tex_cache[BackgroundThemes.KIND_NEBULA + ":" \
+			+ str(int(_prewarm_job["seed"]))] = tex
+		_prewarm_job = {}
 
 # ---------------------------------------------------------------- public API
 
@@ -242,24 +306,28 @@ static func _texture_for(kind: String, seed: int) -> Texture2D:
 	var cache_key := kind + ":" + str(seed)
 	if _tex_cache.has(cache_key) and is_instance_valid(_tex_cache[cache_key]):
 		return _tex_cache[cache_key]
-	var tex: Texture2D = null
-	match kind:
-		BackgroundThemes.KIND_NEBULA:
-			tex = ImageTexture.create_from_image(_nebula_tile(seed))
-		BackgroundThemes.KIND_STAR_POINTS:
-			tex = ImageTexture.create_from_image(_star_tile(seed, 150, 0.8, 2.4, false))
-		BackgroundThemes.KIND_STAR_STREAKS:
-			tex = ImageTexture.create_from_image(_star_tile(seed, 34, 1.0, 2.2, true))
-		BackgroundThemes.KIND_DUST_GRID:
-			tex = ImageTexture.create_from_image(_grid_tile(seed))
-		BackgroundThemes.KIND_PLANET:
-			tex = ImageTexture.create_from_image(_planet_tile(seed))
-		BackgroundThemes.KIND_DEBRIS:
-			tex = ImageTexture.create_from_image(_debris_tile(seed))
-		_:
-			tex = ImageTexture.create_from_image(_star_tile(seed, 120, 0.8, 2.0, false))
+	var tex := _build_texture(kind, seed)
 	_tex_cache[cache_key] = tex
 	return tex
+
+## Build one texture without touching the cache. Shared by _texture_for() and
+## the frame-sliced prewarm so both paths produce identical results.
+static func _build_texture(kind: String, seed: int) -> Texture2D:
+	match kind:
+		BackgroundThemes.KIND_NEBULA:
+			return ImageTexture.create_from_image(_nebula_tile(seed))
+		BackgroundThemes.KIND_STAR_POINTS:
+			return ImageTexture.create_from_image(_star_tile(seed, 150, 0.8, 2.4, false))
+		BackgroundThemes.KIND_STAR_STREAKS:
+			return ImageTexture.create_from_image(_star_tile(seed, 34, 1.0, 2.2, true))
+		BackgroundThemes.KIND_DUST_GRID:
+			return ImageTexture.create_from_image(_grid_tile(seed))
+		BackgroundThemes.KIND_PLANET:
+			return ImageTexture.create_from_image(_planet_tile(seed))
+		BackgroundThemes.KIND_DEBRIS:
+			return ImageTexture.create_from_image(_debris_tile(seed))
+		_:
+			return ImageTexture.create_from_image(_star_tile(seed, 120, 0.8, 2.0, false))
 
 static func _rng(seed: int) -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
@@ -353,25 +421,46 @@ static func _noise_sample(g: PackedFloat32Array, n: int, u: float, v: float) -> 
 
 ## Nebula sheet: seeded FBM clouds with dust lanes and embedded hot spots.
 ##
-## Generated at NEBULA_GEN_SIZE and upscaled to TILE so a theme switch stays
-## inside the ~25 ms/frame budget (the full 512^2 x 4-octave loop in GDScript
-## costs a visible hitch). Periodic lattices keep the tile seamless.
-static func _nebula_tile(seed: int) -> Image:
-	var size := NEBULA_GEN_SIZE
-	var img := _blank(size)
+## Generated at NEBULA_GEN_SIZE and upscaled to TILE. Periodic lattices keep
+## the tile seamless. Generation is split into three phases -- _nebula_begin()
+## (cheap: palette + noise lattices), _nebula_rows() (the per-pixel FBM loop,
+## sliceable by row band) and _nebula_finish() (cheap: hot spots + upscale) --
+## so the menu prewarm can pay the loop in ~3 ms slices instead of one
+## 50-70 ms block mid-game (W6 review N-01 measured the old single-shot build
+## at 53.6-73.7 ms per nebula theme, 2-3x the frame budget).
+static func _nebula_begin(seed: int) -> Dictionary:
+	var img := _blank(NEBULA_GEN_SIZE)
 	var rng := _rng(seed)
 	# Per-seed palette: this is the whole point of the fix -- three nebula
 	# themes must be three different fields, not one bitmap tinted three ways.
 	var hue := rng.randf()
-	var deep := Color.from_hsv(fposmod(hue + 0.62, 1.0), 0.62, 0.34)
-	var body := Color.from_hsv(fposmod(hue, 1.0), 0.58, 0.86)
-	var hot := Color.from_hsv(fposmod(hue + 0.11, 1.0), 0.34, 1.00)
-	var lattices: Array = []
-	var oct_n := [4, 8, 16, 32]
-	for n in oct_n:
-		lattices.append(_noise_lattice(rng, int(n)))
-	var warp := _noise_lattice(rng, 8)
-	for y in size:
+	var job := {
+		"seed": seed,
+		"img": img,
+		"rng": rng,
+		"y": 0,
+		"deep": Color.from_hsv(fposmod(hue + 0.62, 1.0), 0.62, 0.34),
+		"body": Color.from_hsv(fposmod(hue, 1.0), 0.58, 0.86),
+		"hot": Color.from_hsv(fposmod(hue + 0.11, 1.0), 0.34, 1.00),
+		"oct_n": [4, 8, 16, 32],
+		"lattices": [] as Array,
+	}
+	for n in job["oct_n"]:
+		job["lattices"].append(_noise_lattice(rng, int(n)))
+	job["warp"] = _noise_lattice(rng, 8)
+	return job
+
+## Render rows [y0, y1) of the FBM field into the job's image.
+static func _nebula_rows(job: Dictionary, y0: int, y1: int) -> void:
+	var size := NEBULA_GEN_SIZE
+	var img: Image = job["img"]
+	var lattices: Array = job["lattices"]
+	var oct_n: Array = job["oct_n"]
+	var warp: PackedFloat32Array = job["warp"]
+	var deep: Color = job["deep"]
+	var body: Color = job["body"]
+	var hot: Color = job["hot"]
+	for y in range(y0, y1):
 		var v := float(y) / float(size)
 		for x in size:
 			var u := float(x) / float(size)
@@ -397,6 +486,11 @@ static func _nebula_tile(seed: int) -> Image:
 			col *= lane
 			var a := clampf(0.34 + 0.66 * t, 0.0, 1.0)
 			img.set_pixel(x, y, Color(col.r, col.g, col.b, a))
+
+static func _nebula_finish(job: Dictionary) -> Image:
+	var img: Image = job["img"]
+	var rng: RandomNumberGenerator = job["rng"]
+	var size := NEBULA_GEN_SIZE
 	for _i in 26:
 		var sx := rng.randi_range(0, size - 1)
 		var sy := rng.randi_range(0, size - 1)
@@ -404,6 +498,11 @@ static func _nebula_tile(seed: int) -> Image:
 			Color(1.0, 0.95, 0.86, rng.randf_range(0.5, 1.0)))
 	img.resize(TILE, TILE, Image.INTERPOLATE_BILINEAR)
 	return img
+
+static func _nebula_tile(seed: int) -> Image:
+	var job := _nebula_begin(seed)
+	_nebula_rows(job, 0, NEBULA_GEN_SIZE)
+	return _nebula_finish(job)
 
 ## Sensor-grid dust: orthogonal lines + intersection pips + ticks.
 ##

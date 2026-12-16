@@ -54,6 +54,9 @@ const SILHOUETTE_ASPECT_DELTA_MIN := 0.25
 const HITBOX_COVERAGE_MIN := 0.85
 const NEBULA_MEAN_LUMINANCE_MIN := 0.03
 const DUST_GRID_LINE_ALPHA_MIN := 0.10
+# W6 fix pass thresholds (F-02 bar stretch, N-01 nebula prewarm).
+const HUD_BAR_ASPECT_TOLERANCE := 0.10
+const NEBULA_THEME_BUDGET_MS := 25.0
 
 var _checks := 0
 var _fails := 0
@@ -197,10 +200,12 @@ func _end_measure() -> void:
 func _run_structural_checks() -> void:
 	await _check_parse_gate()
 	await _check_fx_budget_live()
+	await _check_nebula_prewarm()
 	await _check_background()
 	await _check_waves()
 	await _check_enemy_variety()
 	await _check_hud()
+	await _check_hud_bar_stretch()
 	await _check_score_readouts()
 	await _check_screen_shake()
 	await _check_difficulty()
@@ -303,6 +308,40 @@ func _check_fx_budget_live() -> void:
 	await _frames_n(2)
 	_check(int(_pools.call("live_particles")) <= budget_before, "fx_budget_after_release",
 		"live=%d budget=%d" % [int(_pools.call("live_particles")), budget_before])
+
+# ------------------------------------------------- 2b. nebula prewarm (N-01)
+
+## W6 review N-01: the first nebula build cost 54-74 ms of GDScript and landed
+## mid-game at the wave banner (WaveDirector calls apply_theme() on every wave
+## change). Generation is now frame-sliced in the menu: BackgroundDirector._ready()
+## queues every nebula seed used by any theme and _process() pays one row band
+## per frame. Assert the prewarm API exists, completes, and that apply_theme()
+## afterwards stays inside the 25 ms frame budget for every theme.
+func _check_nebula_prewarm() -> void:
+	if _bg == null or not _bg.has_method("prewarm_pending"):
+		_check(false, "nebula_prewarm_api",
+			"BackgroundDirector.prewarm_pending() missing")
+		return
+	_check(true, "nebula_prewarm_api", "prewarm_pending() present")
+	var waited := 0
+	while bool(_bg.call("prewarm_pending")) and waited < 900:
+		await _frames_n(1)
+		waited += 1
+	_check(not bool(_bg.call("prewarm_pending")), "nebula_prewarm_completes",
+		"waited=%d frames (budget 900)" % waited)
+	var worst := 0.0
+	var worst_theme := -1
+	for i in int(_bg.call("theme_count")):
+		var t0 := Time.get_ticks_usec()
+		_bg.call("apply_theme", i)
+		var ms := float(Time.get_ticks_usec() - t0) / 1000.0
+		if ms > worst:
+			worst = ms
+			worst_theme = i
+	_check(worst < NEBULA_THEME_BUDGET_MS, "nebula_cold_apply_theme_under_budget",
+		"worst=%.2f ms theme=%d budget=%.0f ms" % [worst, worst_theme,
+			NEBULA_THEME_BUDGET_MS])
+	_bg.call("apply_theme", 0)
 
 # --------------------------------------------------------------- 3. background
 
@@ -551,6 +590,44 @@ func _check_hud() -> void:
 		var el := _descendant(hud, "energy_label") as Label
 		_check(el != null and String(el.text).contains("55"), "hud_energy_label_value",
 			"text=%s" % ("" if el == null else el.text))
+
+## W6 review F-02: the Kenney bar art (lifebar 297x39, energy 186x30) used to be
+## stretched by the VBox to the full column width, smearing the energy bar's
+## rounded corners 1.61x horizontally. The bars now keep their native
+## proportions, and nine-patch margins protect the corners if anything ever
+## stretches them again. Assert the *drawn* size against the native texture,
+## not just the properties -- a property flip with a stretched rect must fail.
+func _check_hud_bar_stretch() -> void:
+	var hud := _main.get_node_or_null("hud")
+	if hud == null:
+		_check(false, "hud_bar_stretch_skipped", "no hud")
+		return
+	for bar_name in ["health", "energy"]:
+		var bar := _descendant(hud, String(bar_name)) as TextureProgressBar
+		if bar == null:
+			_check(false, "hud_bar_present_" + String(bar_name), "missing")
+			continue
+		var ok_np: bool = bool(bar.get("nine_patch_stretch")) \
+			and int(bar.get("stretch_margin_left")) > 0 \
+			and int(bar.get("stretch_margin_right")) > 0 \
+			and int(bar.get("stretch_margin_top")) > 0 \
+			and int(bar.get("stretch_margin_bottom")) > 0
+		_check(ok_np, "hud_bar_nine_patch_" + String(bar_name),
+			"nine_patch=%s margins L%d R%d T%d B%d" % [
+				str(bar.get("nine_patch_stretch")),
+				int(bar.get("stretch_margin_left")),
+				int(bar.get("stretch_margin_right")),
+				int(bar.get("stretch_margin_top")),
+				int(bar.get("stretch_margin_bottom"))])
+		var native: Vector2 = bar.texture_under.get_size()
+		var drawn: Vector2 = bar.size
+		var a_native := native.x / maxf(native.y, 0.001)
+		var a_drawn := drawn.x / maxf(drawn.y, 0.001)
+		var delta := absf(a_drawn - a_native) / a_native
+		_check(delta <= HUD_BAR_ASPECT_TOLERANCE,
+			"hud_bar_aspect_" + String(bar_name),
+			"drawn=%s native=%s aspect_delta=%.3f tol=%.2f" % [
+				str(drawn), str(native), delta, HUD_BAR_ASPECT_TOLERANCE])
 
 ## W6 review VISUAL F-09: one kill used to produce three simultaneous readouts
 ## (world-space "+N P" popup, a second "+N" under the score label, and the label
