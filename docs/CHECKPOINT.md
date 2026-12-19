@@ -154,3 +154,9 @@ repo before commit — see commit-time report; worktree + history clean.
   `artifacts/tmp/wave1_device/008_author_menu.png`).
 - Device install note: `adb install` streamed/incremental sessions failed
   with empty errors on this unit; `adb push` + `pm install -r` works.
+## Audio replacement pass (2026-12-19, games_audio)
+
+Procedural bgm.wav removed, replaced with real CC0/OGA tracks (commit `3d753e4`, not pushed):
+- **BGM**: 6 tracks (menu + 5 wave themes, OGG 45s mono 32k); Scripts/MainMusic.gd A/B crossfade per theme — 5 background themes audibly distinct.
+- **SFX**: 6 existing Kenney CC0 kept (laser7/pepSound1/powerUp5/crash/explosion/thruster); CREDITS.md completed with URL + license + date.
+- **APK**: 27.56 -> 28.53 MB (+0.97 MB, within +3 MB budget).
