@@ -124,6 +124,11 @@ func goto_wave(index: int, award_bonus: bool = false) -> void:
 
 	if _bg != null and _bg.has_method("apply_theme"):
 		_bg.apply_theme(theme)
+	# Audio layer only: switch the BGM track to match the wave theme
+	# (main_music autoload, no-op in headless). Gameplay untouched.
+	var mm := get_node_or_null("/root/main_music")
+	if mm != null and mm.has_method("play_for_theme"):
+		mm.call("play_for_theme", theme)
 	if _em != null:
 		if _em.has_method("set_mix"):
 			_em.call("set_mix", mix)

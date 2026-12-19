@@ -15,6 +15,10 @@ func _ready():
 	var bg := get_node_or_null("back/background")
 	if bg != null and bg.has_method("apply_theme"):
 		bg.call("apply_theme", menu_theme)
+	# Audio layer only: returning to the menu restores the menu track.
+	var mm := get_node_or_null("/root/main_music")
+	if mm != null and mm.has_method("play_menu"):
+		mm.call("play_menu")
 	var best := find_child("best_score")
 	if best != null:
 		best.text = "Best: " + str(BestScore.read())

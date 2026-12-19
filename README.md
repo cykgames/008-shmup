@@ -41,8 +41,10 @@ health/energy pills, rack up score.
   `/root/main/player` path; MeteorManager/EnemyManager restart loops;
   Enemy.gd coincident-position `look_at` guard.
 - **Assets**: Kenney Space Shooter pack + Digital Audio (CC0); Comfortaa font
-  (OFL 1.1); BGM procedural via `tools/gen_audio.py` — the base `main_music.ogg`
-  had no verifiable provenance and was removed. Full list: `CREDITS.md`.
+  (OFL 1.1); BGM: six CC0/OGA-BY 3.0 tracks (menu + 5 wave themes,
+  `Scripts/MainMusic.gd`) — the procedural `bgm.wav` and the base
+  `main_music.ogg` (no verifiable provenance) were both removed.
+  Full list: `CREDITS.md`.
 
 ## Build & test
 
@@ -101,5 +103,6 @@ list, decisions and ruled-out alternatives.
 ## Credits
 
 Adaptation: cykbot4 (bot4). Base code: Faruk Acibal (MIT). Art/SFX: Kenney
-(CC0). Font: Comfortaa (OFL 1.1, text in `LICENSES/OFL.txt`). BGM: procedural
-(this project). Joystick: cykgames/002-obby (cykbot9). Full list: `CREDITS.md`.
+(CC0). Font: Comfortaa (OFL 1.1, text in `LICENSES/OFL.txt`). BGM: CC0 /
+OGA-BY 3.0 tracks from OpenGameArt (see `CREDITS.md`). Joystick:
+cykgames/002-obby (cykbot9). Full list: `CREDITS.md`.

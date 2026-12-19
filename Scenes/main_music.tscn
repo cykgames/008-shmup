@@ -1,8 +1,6 @@
 [gd_scene load_steps=2 format=3 uid="uid://daylbh18er7pw"]
 
-[ext_resource type="AudioStream" path="res://Audio/bgm.wav" id="1"]
+[ext_resource type="Script" path="res://Scripts/MainMusic.gd" id="1"]
 
-[node name="main_music" type="AudioStreamPlayer"]
-stream = ExtResource("1")
-autoplay = true
-bus = &"music"
+[node name="main_music" type="Node"]
+script = ExtResource("1")
