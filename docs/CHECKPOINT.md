@@ -160,3 +160,48 @@ Procedural bgm.wav removed, replaced with real CC0/OGA tracks (commit `3d753e4`,
 - **BGM**: 6 tracks (menu + 5 wave themes, OGG 45s mono 32k); Scripts/MainMusic.gd A/B crossfade per theme — 5 background themes audibly distinct.
 - **SFX**: 6 existing Kenney CC0 kept (laser7/pepSound1/powerUp5/crash/explosion/thruster); CREDITS.md completed with URL + license + date.
 - **APK**: 27.56 -> 28.53 MB (+0.97 MB, within +3 MB budget).
+
+## VFX pass 2 — characters & scenes (2026-12-24)
+
+Visual-only pass (no gameplay/hitbox/pool/particle changes), shared `fx/` kit v2:
+
+- **Sprites redrawn with 3-tone shading** (offline PIL generators, silhouettes
+  identical to base art so hitbox/silhouette gates untouched):
+  `tools/gen_player_texture.py` (playerShip1_orange: shaded hull, lit canopy,
+  panel seams, engine nozzles, warm rim), `tools/gen_enemy_black_texture.py`
+  (enemyBlack1: gunmetal shading + red cockpit slit), `tools/gen_enemy_textures.py`
+  (weaver/tank: shaded hulls), `tools/gen_meteor_textures.py` (big4/med2/small2:
+  shaded lumps, crater rims, speckle, cool rim light). Net PNG bytes DOWN
+  (e.g. enemyBlack1 3019 -> 703 B).
+- **Background depth** (`Scripts/BackgroundDirector.gd`, +~300 lines):
+  - flat deep-space base fill on a CanvasLayer at layer -2 (below game canvas)
+    — kills the pass-1 grey viewport show-through;
+  - nebula backdrop: 2x2 mirrored tile grid at 2x scale / 0.5x parallax,
+    alpha 0.5 — covers the whole viewport at every camera position, no seams
+    (an earlier 1e6-px single-stretch attempt smeared the noise and still
+    showed the layer-origin edge; mirrored tiling is the correct fix);
+  - twinkling star field (10 additive 4-point-cross sprites, per-star sine
+    alpha, shared static texture) + one reusable shooting-star streak sprite;
+  - planet tile: cool atmospheric rim on the lit limb + faint outer halo ring.
+  All ambient layers stay out of `_kinds`/`_speeds` and are skipped by
+  `layer_signatures()` so the W6 pixel gates keep measuring themed layers only.
+- **Shared kit** (`fx/glow_fx.gd` v2): `lit_mat`/`emissive_mat` factories,
+  `blob_shadow_3d/2d` + cached `shadow_mat`, `shadow_texture()`/
+  `ao_fade_texture()`; new shared assets `fx/shadow.png`, `fx/ao_fade.png`
+  (+ `.import`); `detail_noise/detail_normal` regenerated (richer grain,
+  smaller files). All materials/textures cached — no per-frame allocations.
+
+Verification (2026-12-24):
+- `headless_test.tscn`: `SMOKE_RESULT ... verdict=PASS` (RC=0).
+- `w6_polish_test.tscn` (`--fixed-fps 60`): `W6_RESULT checks=155 pass=155
+  fail=0 verdict=PASS`. Note: without `--fixed-fps` the harness runs faster
+  than 60 fps and the pre-existing `pool_infotext_self_releases` check
+  (120-frame wait vs 1.0 s animation) flakes — reproduces on HEAD too, not
+  caused by this pass.
+- `audio_assets_test.tscn`: `AUDIO_PASS` (RC=0).
+- Headless boot of default scene (`main_menu.tscn`, auto-starts game): RC=0,
+  zero SCRIPT ERROR / Parse Error (only the documented benign exit-time
+  "resources still in use" warning).
+- Screenshot `build/vfx2_shot.png` inspected: nebula fills the viewport with
+  no hard seams, ship reads as shaded 3D metal; pass-1 `build/vfx2_base.png`
+  had a grey dead lower half + flat sprites.

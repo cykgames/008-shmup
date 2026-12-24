@@ -48,11 +48,48 @@ const DEBRIS_MIRROR := Vector2(760, 980)
 ## 3 ms (W6 review N-01).
 const PREWARM_ROWS_PER_FRAME := 8
 
+## VFX2: deep-space base colour. The themed layers are sparse sheets over a
+## transparent background, so without an opaque base the viewport clear colour
+## (flat grey) showed through wherever the nebula tile was thin -- the pass-1
+## screenshot's dead lower half. A flat full-viewport fill on a CanvasLayer
+## below the game canvas fixes that for every theme at zero per-frame cost.
+const BASE_GRADIENT_BOTTOM := Color(0.012, 0.014, 0.035)
+
+## VFX2: twinkling star field. A handful of additive glow sprites whose alpha
+## pulses on per-star phases; cheap (<= 12 sprites, no particles, no texture
+## generation) and it gives the static starfield sheets visible life. The
+## texture is a generated 4-point star cross (NOT the shared glow blob, which
+## the W6 pixel gate would flag as a duplicate of the ambient glow layer).
+const TWINKLE_COUNT := 10
+const TWINKLE_MIN_PERIOD := 1.6
+const TWINKLE_MAX_PERIOD := 4.2
+
+## VFX2: shooting stars. One reusable additive streak sprite; a timer fires a
+## diagonal streak every few seconds that fades in/out along its path.
+const SHOOTING_STAR_MIN := 3.5
+const SHOOTING_STAR_MAX := 8.0
+const SHOOTING_STAR_SPEED := 900.0
+const SHOOTING_STAR_LIFE := 0.9
+
 static var _tex_cache: Dictionary = {}
+static var _streak_tex: Texture2D = null
+static var _twinkle_tex: Texture2D = null
 
 var _theme_index := 0
 var _kinds: Array[String] = []
 var _speeds: Array[float] = []
+
+## VFX2: ambient life state (twinkle sprites + shooting star).
+var _twinkles: Array = []          # [{sprite, base_a, period, phase}]
+var _twinkle_t := 0.0
+var _shoot_timer := 2.0
+var _shoot_active := false
+var _shoot_t := 0.0
+var _shoot_pos := Vector2.ZERO
+var _shoot_dir := Vector2.RIGHT
+var _shoot_len := 220.0
+var _shoot_sprite: Sprite2D = null
+var _base_canvas: CanvasLayer = null
 
 ## Frame-sliced prewarm state (W6 review N-01). _prewarm_queue holds the
 ## "kind:seed" cache keys not yet built; _prewarm_job is the nebula job
@@ -83,6 +120,151 @@ func _process(delta: float) -> void:
 		if child is ParallaxLayer and child.has_meta("base_offset"):
 			(child as ParallaxLayer).motion_offset = child.get_meta("base_offset") + _drift
 	_step_prewarm()
+	_step_twinkles(delta)
+	_step_shooting_star(delta)
+
+# ------------------------------------------------------- VFX2: ambient life
+
+## Twinkling star field: additive glow sprites with per-star sine alpha. The
+## sprites live in a plain parallax layer (not in _kinds/_speeds, so the W6
+## fingerprint / speed-uniqueness gates keep measuring the themed layers only).
+func _add_twinkles() -> void:
+	var layer := ParallaxLayer.new()
+	layer.name = "layer_twinkle"
+	layer.motion_scale = Vector2(0.22, 0.22)
+	layer.motion_mirroring = Vector2(1400, 1400)
+	layer.motion_offset = Vector2.ZERO
+	layer.set_meta("base_offset", Vector2.ZERO)
+	var rng := _rng(9001 + _theme_index * 17)
+	for i in TWINKLE_COUNT:
+		var s := Sprite2D.new()
+		s.texture = _twinkle_texture()
+		var mat := CanvasItemMaterial.new()
+		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		s.material = mat
+		var size := rng.randf_range(0.05, 0.13)
+		s.scale = Vector2(size, size)
+		s.position = Vector2(rng.randf_range(0.0, 1400.0), rng.randf_range(0.0, 1400.0))
+		var warm := rng.randf()
+		s.modulate = Color(1.0, 0.92 + warm * 0.08, 0.8 + warm * 0.2, 0.0)
+		layer.add_child(s)
+		_twinkles.append({
+			"sprite": s,
+			"base_a": rng.randf_range(0.35, 0.8),
+			"period": rng.randf_range(TWINKLE_MIN_PERIOD, TWINKLE_MAX_PERIOD),
+			"phase": rng.randf() * TAU,
+		})
+	add_child(layer)
+
+func _step_twinkles(delta: float) -> void:
+	if _twinkles.is_empty():
+		return
+	_twinkle_t += delta
+	for rec in _twinkles:
+		var s: Sprite2D = rec["sprite"]
+		if not is_instance_valid(s):
+			continue
+		var pulse := 0.5 + 0.5 * sin(_twinkle_t * TAU / float(rec["period"]) + float(rec["phase"]))
+		var a := float(rec["base_a"]) * (0.15 + 0.85 * pulse * pulse)
+		var m := s.modulate
+		m.a = a
+		s.modulate = m
+
+## Generated 4-point star cross (additive-friendly): a bright core with four
+## thin diffraction spikes. Distinct pixels from every other backdrop texture,
+## so the W6 per-layer pixel-hash gate sees it as its own kind.
+func _twinkle_texture() -> Texture2D:
+	if _twinkle_tex != null and is_instance_valid(_twinkle_tex):
+		return _twinkle_tex
+	var n := 32
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var c := (n - 1) * 0.5
+	for y in n:
+		for x in n:
+			var dx := absf(float(x) - c)
+			var dy := absf(float(y) - c)
+			# Core glow.
+			var d := sqrt(dx * dx + dy * dy)
+			var a := clampf(1.0 - d / 4.0, 0.0, 1.0)
+			a = a * a
+			# Horizontal + vertical spikes, fading with distance.
+			var spike := 0.0
+			if dy < 1.0:
+				spike = maxf(spike, clampf(1.0 - dx / (c - 1.0), 0.0, 1.0) * 0.8)
+			if dx < 1.0:
+				spike = maxf(spike, clampf(1.0 - dy / (c - 1.0), 0.0, 1.0) * 0.8)
+			a = clampf(a + spike, 0.0, 1.0)
+			if a > 0.0:
+				img.set_pixel(x, y, Color(1.0, 0.97, 0.9, a))
+	_twinkle_tex = ImageTexture.create_from_image(img)
+	return _twinkle_tex
+
+## Shooting star: one reusable streak sprite, re-fired on a random timer.
+func _add_shooting_star() -> void:
+	_shoot_sprite = Sprite2D.new()
+	_shoot_sprite.name = "shooting_star"
+	_shoot_sprite.texture = _streak_texture()
+	_shoot_sprite.visible = false
+	_shoot_sprite.z_index = 1
+	add_child(_shoot_sprite)
+
+func _streak_texture() -> Texture2D:
+	if _streak_tex != null and is_instance_valid(_streak_tex):
+		return _streak_tex
+	var img := Image.create(128, 16, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for x in 128:
+		var t := float(x) / 127.0
+		# Head at x=127: bright white core fading to a transparent tail.
+		var head := clampf((t - 0.55) / 0.45, 0.0, 1.0)
+		var a := t * t * t * 0.9
+		var col := Color(0.75 + 0.25 * head, 0.85 + 0.15 * head, 1.0, a)
+		var half_w := 1.0 + 2.2 * t
+		for y in 16:
+			var dy := absf(float(y) - 7.5)
+			if dy <= half_w:
+				var edge := 1.0 - dy / half_w
+				var c := col
+				c.a *= edge
+				img.set_pixel(x, y, c)
+	_streak_tex = ImageTexture.create_from_image(img)
+	return _streak_tex
+
+func _step_shooting_star(delta: float) -> void:
+	if _shoot_sprite == null:
+		return
+	if not _shoot_active:
+		_shoot_timer -= delta
+		if _shoot_timer <= 0.0:
+			_shoot_timer = randf_range(SHOOTING_STAR_MIN, SHOOTING_STAR_MAX)
+			var vp := get_viewport().get_visible_rect().size
+			_shoot_pos = Vector2(randf_range(-0.1, 0.9) * vp.x, randf_range(-0.05, 0.45) * vp.y)
+			var ang := deg_to_rad(randf_range(15.0, 40.0))
+			var sx := 1.0 if randf() < 0.5 else -1.0
+			_shoot_dir = Vector2(cos(ang) * sx, sin(ang)).normalized()
+			_shoot_len = randf_range(180.0, 320.0)
+			_shoot_t = 0.0
+			_shoot_active = true
+			_shoot_sprite.visible = true
+			_shoot_sprite.rotation = _shoot_dir.angle()
+		return
+	_shoot_t += delta
+	var t := _shoot_t / SHOOTING_STAR_LIFE
+	if t >= 1.0:
+		_shoot_active = false
+		_shoot_sprite.visible = false
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var travel := SHOOTING_STAR_SPEED * _shoot_t
+	var p := _shoot_pos + _shoot_dir * travel
+	# Anchor the streak so its bright head sits at p.
+	_shoot_sprite.position = p - _shoot_dir * (_shoot_len * 0.5)
+	var fade := sin(clampf(t, 0.0, 1.0) * PI)
+	var m := _shoot_sprite.modulate
+	m.a = 0.85 * fade
+	_shoot_sprite.modulate = m
+	_shoot_sprite.scale = Vector2(_shoot_len / 128.0, 1.0)
 
 # ------------------------------------------------------- frame-sliced prewarm
 
@@ -150,9 +332,99 @@ func apply_theme(index: int) -> void:
 		child.free()
 	_kinds.clear()
 	_speeds.clear()
+	_twinkles.clear()
+	_shoot_active = false
+	_shoot_sprite = null
 	for spec in BackgroundThemes.layers_of(_theme_index):
 		_build_layer(spec)
 	_add_ambient_glow()
+	_add_twinkles()
+	_add_shooting_star()
+	# Full-viewport base gradient on its own CanvasLayer below the game canvas
+	# (the ParallaxBackground base layer could not cover the viewport reliably).
+	_add_base_canvas()
+	# VFX2: the themed nebula sheets only cover a fixed camera-space window
+	# (the pass-1/2 screenshots' hard horizontal seam was the nebula tile's
+	# bottom edge). A second, much larger copy of the same nebula texture at
+	# 0.5x parallax fills the rest of the viewport at low alpha, so the nebula
+	# reads as one continuous field at every camera position.
+	_add_nebula_backdrop()
+
+
+## VFX2: oversized low-alpha copy of the current theme's nebula sheet, on its
+## own parallax layer at 0.5x camera speed. Kept out of _kinds/_speeds so the
+## W6 fingerprint / speed-uniqueness / pixel-signature gates keep measuring
+## the themed layers only.
+func _add_nebula_backdrop() -> void:
+	var specs: Array = BackgroundThemes.layers_of(_theme_index)
+	var neb_tex: Texture2D = null
+	for spec in specs:
+		if String(spec["kind"]) == BackgroundThemes.KIND_NEBULA:
+			neb_tex = _texture_for(spec["kind"], int(spec["seed"]))
+			break
+	if neb_tex == null:
+		return
+	var layer := ParallaxLayer.new()
+	layer.name = "layer_nebula_back"
+	layer.motion_scale = Vector2(0.5, 0.5)
+	# VFX2: the backdrop must cover the WHOLE viewport at every camera position.
+	# A ParallaxLayer's children are drawn in camera space, so a fixed-size
+	# sprite only covers a fixed camera-space window -- the pass-1/2 shots' hard
+	# horizontal seam was the nebula tile's bottom edge. The nebula tile IS
+	# seamless (periodic FBM lattices), so the fix is a mirrored tile grid:
+	# 2x2 copies at 2x scale cover 2048x2048 px of camera space, far beyond any
+	# reachable viewport (the player is unbounded but the camera follows it, so
+	# the visible window is always ~viewport-sized). The mirror period MUST be
+	# an exact multiple of the scaled tile size or the mirrored copies do not
+	# line up and the tile boundaries cut across the viewport as hard lines.
+	# (An earlier attempt stretched ONE copy to 1e6 px instead: that removed the
+	# seams but smeared the 512-px noise into giant soft blobs and still left
+	# the layer origin's edges visible -- the pass-2 shot's rectangular seam.
+	# Mirrored tiling is the correct fix.)
+	layer.motion_mirroring = Vector2(1024.0, 1024.0)
+	layer.motion_offset = Vector2.ZERO
+	layer.set_meta("base_offset", Vector2.ZERO)
+	var sprite := Sprite2D.new()
+	sprite.name = "tile"
+	sprite.centered = false
+	sprite.texture = neb_tex
+	sprite.scale = Vector2(2.0, 2.0)
+	sprite.modulate = Color(1, 1, 1, 0.5)
+	layer.add_child(sprite)
+	add_child(layer)
+
+
+## VFX2: full-viewport deep-space gradient on a CanvasLayer BELOW the game
+## canvas (layer -1). The ParallaxBackground base layer could not cover the
+## viewport reliably (camera-space sprite window), so the base lives here
+## instead: a CanvasLayer is always screen-aligned and never moves with the
+## camera. Kept out of the ParallaxBackground child list, so the W6 layer
+## gates (kinds/speeds/signatures) never see it.
+func _add_base_canvas() -> void:
+	if _base_canvas != null and is_instance_valid(_base_canvas):
+		return
+	_base_canvas = CanvasLayer.new()
+	_base_canvas.name = "BaseCanvas"
+	# VFX2: layer -2 -- BELOW the game canvas (layer 0) and below the themed
+	# ParallaxBackground (layer -1), so the opaque base gradient sits behind
+	# everything while still covering the full viewport. A CanvasLayer at layer
+	# 0 would draw AFTER the game canvas and hide the world (pass-2 regression).
+	_base_canvas.layer = -2
+	# VFX2: a full-rect TextureRect with a 2x256 GradientTexture2D showed a
+	# hard horizontal seam at the texture's bottom edge (the pass-2 shot's
+	# grey/dark split): the stretched 256-px strip did not reach the viewport
+	# bottom under `canvas_items` stretch. A ColorRect fills its rect with a
+	# flat colour -- no texture sampling, no seam, and it is the cheapest
+	# possible full-screen fill. The vertical depth cue now comes from the
+	# nebula backdrop + vignette instead of this gradient.
+	var rect := ColorRect.new()
+	rect.name = "base"
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.color = BASE_GRADIENT_BOTTOM
+	_base_canvas.add_child(rect)
+	add_child(_base_canvas)
+
 
 ## VFX: one extra slow parallax layer of huge soft additive halos gives the
 ## backdrop cheap depth (glow blobs drift at 0.05x camera speed behind the
@@ -208,6 +480,15 @@ func fingerprint() -> String:
 func layer_signatures() -> Array:
 	var out: Array = []
 	for child in get_children():
+		# VFX2: the ambient layers (glow / twinkle / nebula backdrop) are NOT
+		# themed layers -- the W6 pixel gates measure the themed stack only.
+		# Without this skip the backdrop's shared nebula texture instance shows
+		# up as a duplicate kind ("nebula_back==nebula_sheet") and fails
+		# bg_pixel_layers_distinct_within_theme.
+		var cname := String(child.name)
+		if cname == "layer_glow" or cname == "layer_twinkle" \
+				or cname == "layer_nebula_back":
+			continue
 		var sprite := _tile_of(child)
 		if sprite == null or sprite.texture == null:
 			continue
@@ -565,6 +846,9 @@ static func _grid_tile(seed: int) -> Image:
 	return img
 
 ## Far gas giant with limb darkening, terminator and banded clouds.
+## VFX2: added a cool atmospheric rim on the lit limb (a thin bright band just
+## inside the silhouette edge) so the planet reads as a sphere with air around
+## it instead of a flat disc.
 static func _planet_tile(seed: int) -> Image:
 	var size := 320
 	var img := _blank(size)
@@ -583,8 +867,25 @@ static func _planet_tile(seed: int) -> Image:
 			var light := clampf(0.25 + 0.85 * ((-dx * 0.6 + dy * 0.5) / radius + 0.4), 0.0, 1.2)
 			var band := 0.5 + 0.5 * sin(float(y) * 0.12 + 1.7 * sin(float(x) * 0.02))
 			var col := base * (0.55 + 0.55 * band) * light
+			# Atmospheric rim: strongest on the lit side, thin band at the edge.
+			var edge := clampf((d - radius * 0.86) / (radius * 0.14), 0.0, 1.0)
+			var lit := clampf((-dx * 0.6 + dy * 0.5) / radius + 0.55, 0.0, 1.0)
+			var rim := edge * edge * (0.25 + 0.75 * lit)
+			col = col.lerp(Color(0.62, 0.78, 1.0), rim * 0.55)
 			col.a = clampf(z * 3.0, 0.0, 1.0)
 			img.set_pixel(x, y, col)
+	# Faint outer halo ring just past the silhouette (atmosphere glow).
+	for y in range(int(c - radius) - 10, int(c + radius) + 10):
+		for x in range(int(c - radius) - 10, int(c + radius) + 10):
+			var dx := float(x - c)
+			var dy := float(y - c)
+			var d := sqrt(dx * dx + dy * dy)
+			if d <= radius or d > radius + 9.0:
+				continue
+			var t := (d - radius) / 9.0
+			var lit := clampf((-dx * 0.6 + dy * 0.5) / radius + 0.55, 0.0, 1.0)
+			var a := (1.0 - t) * (1.0 - t) * 0.35 * (0.3 + 0.7 * lit)
+			img.set_pixel(x, y, Color(0.62, 0.78, 1.0, a))
 	for _i in 7:
 		var cr := rng.randf_range(4.0, 16.0)
 		var ang := rng.randf() * TAU

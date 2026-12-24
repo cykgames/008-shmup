@@ -60,13 +60,41 @@ TANK_BODY = [(C, 3), (C + 14, 10), (C + 20, 26), (C + 18, 44), (C + 12, 58),
              (C - 12, 58), (C - 18, 44), (C - 20, 26), (C - 14, 10)]
 
 
+def _shade(x: int, y: int, pal: tuple) -> tuple:
+    """VFX2: 3-tone hull shading (light from upper-left) so the flat hull
+    colour reads as lit metal. `pal` = (dark, mid, light) RGB triples."""
+    t = ((C - x) * 0.6 + (C - y) * 0.8) / 30.0
+    t = max(-1.0, min(1.0, t))
+    if t > 0.35:
+        return pal[2] + (255,)
+    if t > -0.25:
+        return pal[1] + (255,)
+    return pal[0] + (255,)
+
+
+def _shaded_hull(body: list, hull: tuple, pal: tuple) -> Image.Image:
+    """Hull polygon filled with per-pixel 3-tone shading instead of flat fill."""
+    img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    mask = Image.new("L", (SIZE, SIZE), 0)
+    ImageDraw.Draw(mask).polygon(body, fill=255)
+    mp = mask.load()
+    px = img.load()
+    for y in range(SIZE):
+        for x in range(SIZE):
+            if mp[x, y]:
+                px[x, y] = _shade(x, y, pal)
+    return img
+
+
 def _weaver() -> Image.Image:
     """Fast swept-wing interceptor: long thin spars, pinched waist, twin
     outboard pods hanging off the trailing wing edges, needle nose."""
     outline, hull, panel, trim = WEAVER
-    img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    # VFX2: shaded hull (3-tone teal) replaces the flat fill; geometry and
+    # palette anchors unchanged so the silhouette gates still pass.
+    img = _shaded_hull(WEAVER_BODY, hull, ((18, 96, 100), (38, 176, 168), (120, 230, 220)))
     d = ImageDraw.Draw(img)
-    d.polygon(WEAVER_BODY, fill=hull, outline=outline, width=2)
+    d.polygon(WEAVER_BODY, outline=outline, width=2)
     # Wing slats: thin dark stripes running out along each spar. This is what
     # makes the sprite read as "wings" rather than as a fat hull at 40 px.
     for sx in (-1, 1):
@@ -88,9 +116,10 @@ def _tank() -> Image.Image:
     a 2x2 bolt grid and a wide sensor bar. No spars, no fins, no tail -- the
     silhouette shares no extremity with the weaver."""
     outline, hull, panel, trim = TANK
-    img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    # VFX2: shaded hull (3-tone gunmetal) replaces the flat fill.
+    img = _shaded_hull(TANK_BODY, hull, ((62, 66, 82), (112, 116, 134), (168, 172, 190)))
     d = ImageDraw.Draw(img)
-    d.polygon(TANK_BODY, fill=hull, outline=outline, width=2)
+    d.polygon(TANK_BODY, outline=outline, width=2)
     # Shoulder slabs sticking out past the torso on the upper half only, so
     # the top is broader than the bottom (the weaver is the other way round).
     for sx in (-1, 1):
