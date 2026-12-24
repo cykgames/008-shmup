@@ -5,10 +5,15 @@ extends StaticBody2D
 ## per pickup in every smoke run. Recycling is now timer-driven, and the
 ## collect jingle is a short tail on the same timer.
 
+## VFX: additive halo tint, overridden per pickup type in the child scenes.
+@export var glow_color := Color(1, 0.9, 0.6, 0.5)
+
 func setup(pos):
 	position = pos
 	visible = true
 	$sprite.show()
+	$glow.show()
+	$glow.modulate = glow_color
 	$AnimationPlayer.play("scale")
 	$life_timer.stop()
 	$life_timer.start()
@@ -16,6 +21,7 @@ func setup(pos):
 func pickup(player):
 	$sound.play()
 	$sprite.hide()
+	$glow.hide()
 	pickup_specific(player)
 	$life_timer.stop()
 	$life_timer.start(0.6)

@@ -184,6 +184,10 @@ func stop_turbine():
 
 func add_health(amount):
 	health = clamp(health + amount, 0, 100)
+	if amount < 0:
+		# VFX: subtle red impact flash on the shared post pass (no-op headless).
+		VisualFx.flash(Color(1.0, 0.32, 0.25),
+			clampf(0.14 + absf(amount) * 0.008, 0.14, 0.38), 5.0)
 	_create_info(str(amount) + "HP", Color(1, 0, 0) if amount < 0 else Color(0, 1, 0))
 	emit_signal("health_changed", health)
 	if health == 0:

@@ -1,8 +1,8 @@
-[gd_scene load_steps=15 format=3 uid="uid://b63ruh5d6u0ke"]
+[gd_scene load_steps=17 format=3 uid="uid://b63ruh5d6u0ke"]
 
 [ext_resource type="Script" path="res://Scripts/effects/Explosion.gd" id="1"]
 [ext_resource type="AudioStream" uid="uid://b4l1410encpfx" path="res://Audio/explosion.ogg" id="2"]
-[ext_resource type="Texture2D" uid="uid://d3vhape3ohe3" path="res://Sprites/particle.png" id="3"]
+[ext_resource type="Texture2D" path="res://fx/glow.png" id="4"]
 
 [sub_resource type="Curve" id="Curve_nhsyq"]
 _data = [Vector2(0, 0.95044), 0.0, 0.0, 0, 0, Vector2(0.536364, 0.866569), -0.629032, -0.629032, 0, 0, Vector2(1, 0), 0.0, 0.0, 0, 0]
@@ -58,6 +58,9 @@ color_initial_ramp = SubResource("GradientTexture1D_egt76")
 alpha_curve = SubResource("CurveTexture_uirqi")
 emission_curve = SubResource("CurveTexture_w05xi")
 
+[sub_resource type="CanvasItemMaterial" id="AddGlow"]
+blend_mode = 1
+
 [node name="explosion" type="Node2D"]
 script = ExtResource("1")
 
@@ -66,11 +69,19 @@ stream = ExtResource("2")
 autoplay = true
 bus = &"sfx"
 
+[node name="flash" type="Sprite2D" parent="."]
+visible = false
+material = SubResource("AddGlow")
+modulate = Color(1, 0.75, 0.4, 0.95)
+scale = Vector2(0.6, 0.6)
+texture = ExtResource("4")
+
 [node name="explosion_particles" type="GPUParticles2D" parent="."]
 emitting = false
 amount = 96
 process_material = SubResource("ParticleProcessMaterial_7ylej")
-texture = ExtResource("3")
+material = SubResource("AddGlow")
+texture = ExtResource("4")
 lifetime = 1.2
 one_shot = true
 speed_scale = 2.25

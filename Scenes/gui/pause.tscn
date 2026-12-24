@@ -5,6 +5,7 @@
 [ext_resource type="PackedScene" uid="uid://dck8xg0ihkr0d" path="res://Scenes/gui/settings_sub.tscn" id="3"]
 
 [node name="pause" type="CanvasLayer"]
+layer = 2
 process_mode = 3
 script = ExtResource("1")
 

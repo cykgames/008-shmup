@@ -6,10 +6,11 @@
 
 [node name="pickup" instance=ExtResource("1")]
 scale = Vector2(0.806949, 0.806949)
+glow_color = Color(0.45, 1.0, 0.55, 0.55)
 script = ExtResource("2")
 
-[node name="sprite" parent="." index="0"]
+[node name="sprite" parent="." index="1"]
 texture = ExtResource("3")
 
-[node name="shape" parent="." index="1"]
+[node name="shape" parent="." index="2"]
 polygon = PackedVector2Array(0, 10, 10, 0, 10, -10, 0, -10, -10, 0, -10, 10, 0, 10)

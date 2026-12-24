@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3 uid="uid://bxckqn6d5t02p"]
+[gd_scene load_steps=19 format=3 uid="uid://bxckqn6d5t02p"]
 
 [ext_resource type="Script" path="res://Scripts/Player.gd" id="1"]
 [ext_resource type="PackedScene" path="res://Scenes/player_bullet.tscn" id="2"]
@@ -10,6 +10,7 @@
 [ext_resource type="AudioStream" uid="uid://bjc1u44aep4hm" path="res://Audio/pepSound1.ogg" id="8"]
 [ext_resource type="PackedScene" path="res://Scenes/effects/muzzle_flash.tscn" id="9"]
 [ext_resource type="Script" path="res://Scripts/ScreenShake.gd" id="10"]
+[ext_resource type="Texture2D" path="res://fx/glow.png" id="11"]
 
 [sub_resource type="Gradient" id="1"]
 offsets = PackedFloat32Array(0.136095, 0.609467, 1)
@@ -40,6 +41,9 @@ initial_velocity_max = 70.0
 gravity = Vector3(0, 0, 0)
 scale_min = 0.05
 scale_max = 0.11
+
+[sub_resource type="CanvasItemMaterial" id="7"]
+blend_mode = 1
 
 [node name="player" type="RigidBody2D"]
 max_contacts_reported = 5
@@ -72,7 +76,8 @@ visibility_rect = Rect2(0, 0, 0, 0)
 modulate = Color(0.55, 0.8, 1, 0.4)
 position = Vector2(0, 20)
 scale = Vector2(0.16, 0.24)
-texture = ExtResource("4")
+material = SubResource("7")
+texture = ExtResource("11")
 
 [node name="sprite" type="Sprite2D" parent="."]
 scale = Vector2(0.4, 0.4)

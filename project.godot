@@ -20,6 +20,7 @@ config/icon="res://Sprites/playerShip1_orange.png"
 
 SceneManager="*res://Scripts/SceneManager.gd"
 main_music="*res://Scenes/main_music.tscn"
+VisualFx="*res://fx/VisualFx.gd"
 
 [display]
 

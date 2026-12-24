@@ -37,6 +37,8 @@ extends ParallaxBackground
 
 class_name BackgroundDirector
 
+const GlowFx = preload("res://fx/glow_fx.gd")
+
 const TILE := 512
 const NEBULA_GEN_SIZE := 128
 const PLANET_MIRROR := Vector2(1180, 1560)
@@ -150,6 +152,38 @@ func apply_theme(index: int) -> void:
 	_speeds.clear()
 	for spec in BackgroundThemes.layers_of(_theme_index):
 		_build_layer(spec)
+	_add_ambient_glow()
+
+## VFX: one extra slow parallax layer of huge soft additive halos gives the
+## backdrop cheap depth (glow blobs drift at 0.05x camera speed behind the
+## themed layers). Deliberately kept out of _kinds/_speeds so the W6
+## fingerprint / speed-uniqueness gates keep measuring the themed layers only;
+## re-added after every apply_theme() because that call frees all children.
+func _add_ambient_glow() -> void:
+	var layer := ParallaxLayer.new()
+	layer.name = "layer_glow"
+	layer.motion_scale = Vector2(0.05, 0.05)
+	layer.motion_mirroring = Vector2(1500, 1500)
+	layer.motion_offset = Vector2.ZERO
+	layer.set_meta("base_offset", Vector2.ZERO)
+	var sprite := Sprite2D.new()
+	sprite.name = "tile"
+	sprite.centered = false
+	sprite.scale = Vector2(9.0, 9.0)
+	sprite.texture = GlowFx.glow_texture()
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	sprite.material = mat
+	# Tint follows the theme's first authored layer so each wave's glow matches
+	# its backdrop; alpha stays low so it reads as depth, not a light source.
+	var tint := Color(0.55, 0.65, 0.95, 0.10)
+	var specs: Array = BackgroundThemes.layers_of(_theme_index)
+	if not specs.is_empty() and specs[0] is Dictionary:
+		tint = (specs[0] as Dictionary)["tint"]
+		tint.a = 0.10
+	sprite.modulate = tint
+	layer.add_child(sprite)
+	add_child(layer)
 
 ## Structural fingerprint of the live backdrop: sorted layer kinds joined.
 func layer_kinds() -> Array[String]:

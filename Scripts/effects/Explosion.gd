@@ -17,6 +17,10 @@ func setup(pos, emitting = true):
 	position = pos
 	_done = false
 	_t = 0.0
+	# VFX: one-shot additive flash halo (pooled child, zero runtime allocs).
+	$flash.visible = emitting
+	$flash.scale = Vector2(0.45, 0.45)
+	$flash.modulate.a = 0.9
 	$explosion_particles.emitting = false
 	$explosion_particles.restart()
 	$explosion_particles.emitting = emitting
@@ -27,6 +31,11 @@ func _physics_process(delta):
 	if _done:
 		return
 	_t += delta
+	if $flash.visible:
+		var k := clampf(_t / lifetime, 0.0, 1.0)
+		var s := 0.45 + 1.55 * k
+		$flash.scale = Vector2(s, s)
+		$flash.modulate.a = 0.9 * (1.0 - k) * (1.0 - k)
 	if _t >= lifetime:
 		_retire()
 
@@ -37,6 +46,7 @@ func _retire():
 	if _done:
 		return
 	_done = true
+	$flash.visible = false
 	$explosion_particles.emitting = false
 	# Stop the jingle on the way out: the pool detaches this node immediately,
 	# and an AudioStreamPlayer2D left playing keeps its bus voice (and its
