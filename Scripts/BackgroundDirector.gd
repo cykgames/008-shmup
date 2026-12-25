@@ -641,6 +641,16 @@ static func _build_texture(kind: String, seed: int) -> Texture2D:
 			return ImageTexture.create_from_image(_planet_tile(seed))
 		BackgroundThemes.KIND_DEBRIS:
 			return ImageTexture.create_from_image(_debris_tile(seed))
+		BackgroundThemes.KIND_ICE_CRACKS:
+			return ImageTexture.create_from_image(_ice_cracks_tile(seed))
+		BackgroundThemes.KIND_LAVA_FLOW:
+			return ImageTexture.create_from_image(_lava_flow_tile(seed))
+		BackgroundThemes.KIND_BUBBLE_COLUMNS:
+			return ImageTexture.create_from_image(_bubble_columns_tile(seed))
+		BackgroundThemes.KIND_CITY_GRID:
+			return ImageTexture.create_from_image(_city_grid_tile(seed))
+		BackgroundThemes.KIND_SOLAR_FLARE:
+			return ImageTexture.create_from_image(_solar_flare_tile(seed))
 		_:
 			return ImageTexture.create_from_image(_star_tile(seed, 120, 0.8, 2.0, false))
 
@@ -911,4 +921,175 @@ static func _debris_tile(seed: int) -> Image:
 				rng.randf_range(core * 0.45, core),
 				Color(shade, shade * 0.96, shade * 0.92, 0.85))
 		_disc(img, cx, cy, core * 0.35, Color(shade * 1.35, shade * 1.3, shade * 1.2, 0.5))
+	return img
+
+## Ice Rift: pale cracked-sheet layers over a faint frost-noise field.
+## Random-walk crack polylines (wrap-aware, so the tile stays seamless) plus
+## soft frost discs; the sheet itself is a periodic value-noise wash.
+static func _ice_cracks_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var lattice := _noise_lattice(rng, 8)
+	for y in TILE:
+		for x in TILE:
+			var n := _noise_sample(lattice, 8, float(x) / float(TILE),
+				float(y) / float(TILE))
+			var a := 0.06 + 0.14 * n
+			img.set_pixel(x, y, Color(0.72, 0.85, 1.0, a))
+	for _i in 14:
+		var x := rng.randi_range(0, TILE - 1)
+		var y := rng.randi_range(0, TILE - 1)
+		var ang := rng.randf() * TAU
+		var steps := rng.randi_range(6, 14)
+		var px := x
+		var py := y
+		for _s in steps:
+			ang += rng.randf_range(-0.7, 0.7)
+			var len := rng.randf_range(8.0, 18.0)
+			var nx := int(roundf(float(px) + cos(ang) * len))
+			var ny := int(roundf(float(py) + sin(ang) * len))
+			# Draw the segment in 1-px steps with wrap so cracks never clip.
+			var dist := Vector2(nx - px, ny - py).length()
+			var nsteps := maxi(1, int(dist))
+			for k in range(1, nsteps + 1):
+				var t := float(k) / float(nsteps)
+				var cx := posmod(int(roundf(lerpf(float(px), float(nx), t))), TILE)
+				var cy := posmod(int(roundf(lerpf(float(py), float(ny), t))), TILE)
+				img.set_pixel(cx, cy, Color(0.88, 0.96, 1.0, 0.55))
+				if k % 3 == 0:
+					img.set_pixel(posmod(cx + 1, TILE), cy, Color(0.88, 0.96, 1.0, 0.30))
+			px = nx
+			py = ny
+	for _i in 40:
+		_disc(img, rng.randi_range(0, TILE - 1), rng.randi_range(0, TILE - 1),
+			rng.randf_range(2.0, 6.0), Color(0.9, 0.97, 1.0, 0.35))
+	return img
+
+## Lava Foundry: horizontal magma glow bands (periodic noise, generated at
+## 128 and upscaled like the nebula) plus rising ember discs with short
+## upward streaks.
+static func _lava_flow_tile(seed: int) -> Image:
+	var size := 128
+	var img := _blank(size)
+	var rng := _rng(seed)
+	var lattice := _noise_lattice(rng, 4)
+	var warp := _noise_lattice(rng, 8)
+	for y in size:
+		for x in size:
+			var u := float(x) / float(size)
+			var v := float(y) / float(size)
+			var wu := fposmod(u + (_noise_sample(warp, 8, u, v) - 0.5) * 0.12, 1.0)
+			var band := 0.5 + 0.5 * sin((v * 6.0 + _noise_sample(lattice, 4, wu, v) * 2.2) * TAU)
+			var flow := _noise_sample(lattice, 4, wu, v)
+			var t := clampf(band * 0.65 + flow * 0.45 - 0.25, 0.0, 1.0)
+			var col := Color(0.35, 0.05, 0.02).lerp(Color(1.0, 0.45, 0.08), t) \
+				.lerp(Color(1.0, 0.85, 0.35), clampf((t - 0.72) / 0.28, 0.0, 1.0))
+			img.set_pixel(x, y, Color(col.r, col.g, col.b, 0.30 + 0.55 * t))
+	for _i in 26:
+		var x := rng.randi_range(0, size - 1)
+		var y := rng.randi_range(0, size - 1)
+		var r := rng.randf_range(0.8, 2.2)
+		_disc(img, x, y, r, Color(1.0, 0.7, 0.3, rng.randf_range(0.5, 0.95)))
+		var length := rng.randi_range(3, 8)
+		for k in range(1, length):
+			var fade := 1.0 - float(k) / float(length)
+			_disc(img, x, posmod(y - k, size), r * fade,
+				Color(1.0, 0.55, 0.2, 0.30 * fade * fade))
+	img.resize(TILE, TILE, Image.INTERPOLATE_BILINEAR)
+	return img
+
+## Bubble Abyss: deep-teal vertical gradient with rising bubble columns --
+## soft discs stacked in seeded columns, each with a bright highlight offset.
+static func _bubble_columns_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	for y in TILE:
+		var t := float(y) / float(TILE - 1)
+		var col := Color(0.02, 0.22, 0.28).lerp(Color(0.05, 0.45, 0.48), t)
+		for x in TILE:
+			img.set_pixel(x, y, Color(col.r, col.g, col.b, 0.10 + 0.14 * t))
+	var columns := rng.randi_range(9, 12)
+	for _c in columns:
+		var cx := rng.randi_range(12, TILE - 13)
+		var y := rng.randi_range(0, TILE - 1)
+		var count := rng.randi_range(5, 10)
+		for _b in count:
+			var r := rng.randf_range(2.0, 6.0)
+			_disc(img, cx, y, r, Color(0.65, 0.95, 0.92, 0.45))
+			_disc(img, posmod(cx - int(r * 0.35), TILE), posmod(y - int(r * 0.35), TILE),
+				maxf(r * 0.35, 0.6), Color(1.0, 1.0, 1.0, 0.55))
+			y = posmod(y - rng.randi_range(14, 26), TILE)
+	return img
+
+## Neon City: scrolling neon grid -- horizontal lines brighten toward the
+## bottom (street level), verticals stay thin, window-light points flicker
+## the palette between magenta and cyan.
+static func _city_grid_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	for y in range(0, TILE, 32):
+		var t := float(y) / float(TILE - 1)
+		var line := Color(0.85, 0.45, 1.0, 0.18 + 0.30 * t)
+		for x in TILE:
+			img.set_pixel(x, y, line)
+			if y + 1 < TILE:
+				img.set_pixel(x, y + 1, Color(line.r, line.g, line.b, line.a * 0.45))
+	for x in range(0, TILE, 64):
+		for y in TILE:
+			img.set_pixel(x, y, Color(0.4, 0.9, 1.0, 0.22))
+	for _i in 90:
+		var wx := rng.randi_range(0, TILE - 1)
+		var wy := rng.randi_range(0, TILE - 1)
+		var warm := rng.randf() < 0.5
+		var col := Color(1.0, 0.75, 0.4, 0.55) if warm else Color(0.5, 0.95, 1.0, 0.55)
+		_disc(img, wx, wy, rng.randf_range(1.2, 2.6), col)
+	for gx in range(0, TILE, 64):
+		for gy in range(0, TILE, 32):
+			_disc(img, gx, gy, 2.2, Color(1.0, 0.6, 1.0, 0.35))
+	return img
+
+## Solar Hive: radial flare pulses around seeded centres (concentric ring
+## falloff) over a hex-cell dust lattice with gold cell outlines.
+static func _solar_flare_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var centres: Array[Vector2] = []
+	for _i in 4:
+		centres.append(Vector2(rng.randf_range(0.15, 0.85) * TILE,
+			rng.randf_range(0.15, 0.85) * TILE))
+	for y in TILE:
+		for x in TILE:
+			var a := 0.0
+			for c in centres:
+				var d := Vector2(float(x), float(y)).distance_to(c)
+				var ring := 0.5 + 0.5 * sin(d * 0.14 - float(c.x) * 0.01)
+				a = maxf(a, ring * clampf(1.0 - d / 260.0, 0.0, 1.0) * 0.30)
+			if a > 0.01:
+				img.set_pixel(x, y, Color(1.0, 0.8, 0.4, a))
+	var hex_r := 22.0
+	var row_h := hex_r * 1.5
+	var col_w := hex_r * sqrt(3.0)
+	var row := 0
+	var cy := 0.0
+	while cy < TILE + hex_r:
+		var cx := -hex_r if row % 2 == 1 else 0.0
+		while cx < TILE + hex_r:
+			for k in 6:
+				var a0 := TAU * float(k) / 6.0 + PI / 6.0
+				var a1 := TAU * float(k + 1) / 6.0 + PI / 6.0
+				var p0 := Vector2(cx + cos(a0) * hex_r, cy + sin(a0) * hex_r)
+				var p1 := Vector2(cx + cos(a1) * hex_r, cy + sin(a1) * hex_r)
+				var dist := p0.distance_to(p1)
+				var nsteps := maxi(1, int(dist))
+				for s in range(1, nsteps + 1):
+					var t := float(s) / float(nsteps)
+					var px := posmod(int(roundf(lerpf(p0.x, p1.x, t))), TILE)
+					var py := posmod(int(roundf(lerpf(p0.y, p1.y, t))), TILE)
+					img.set_pixel(px, py, Color(1.0, 0.85, 0.45, 0.28))
+			cx += col_w
+		cy += row_h
+		row += 1
+	for _i in 30:
+		_disc(img, rng.randi_range(0, TILE - 1), rng.randi_range(0, TILE - 1),
+			rng.randf_range(1.0, 2.4), Color(1.0, 0.9, 0.6, 0.4))
 	return img

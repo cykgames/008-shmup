@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://Scenes/enemies/enemy.tscn" id="1"]
+[ext_resource type="Script" path="res://Scripts/enemies/Orbiter.gd" id="2"]
+
+[node name="orbiter" instance=ExtResource("1")]
+script = ExtResource("2")
+speed = 2.0
+hp = 2
+points = 35
+
+[node name="shape" parent="." index="1"]
+polygon = PackedVector2Array(0, -18, 12.7, -12.7, 18, 0, 12.7, 12.7, 0, 18, -12.7, 12.7, -18, 0, -12.7, -12.7)

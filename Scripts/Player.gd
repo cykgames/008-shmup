@@ -14,6 +14,7 @@ extends RigidBody2D
 #SCRIPTS
 const Meteor = preload("res://Scripts/Meteor.gd")
 const PickUp = preload("res://Scripts/pickups/PickUp.gd")
+const PowerPickupScript = preload("res://Scripts/pickups/PowerPickup.gd")
 
 #SCENES
 @export var bullet_scene: PackedScene
@@ -38,6 +39,11 @@ signal health_changed(health)
 signal energy_changed(energy)
 signal score_changed(score)
 signal death(final_score)
+## Raiden rebuild: lives / shield / weapon HUD signals.
+signal lives_changed(lives)
+signal life_lost(lives_left)
+signal shield_changed(active)
+signal weapon_changed(weapon_id, power)
 
 ## Analog move vector (-1..1 per axis), written by HUD every frame.
 var move_input := Vector2.ZERO
@@ -45,6 +51,17 @@ var move_input := Vector2.ZERO
 var health = 100
 var energy = 100
 var score = 0
+
+## Raiden rebuild: lives + defenses + weapon system.
+var lives := 3
+var shield_time := 0.0
+var invuln_time := 0.0
+var weapons: Node = null
+var _next_extra_life := 100000
+var _shield_ring: Sprite2D = null
+const SHIELD_SECONDS := 8.0
+const RESPAWN_INVULN := 3.0
+const EXTRA_LIFE_STEP := 100000
 
 var is_energy_reloading = false
 var _fire_cooldown := 0.0
@@ -57,9 +74,42 @@ func _ready():
 	# Meteor/Enemy resolve the player through this group instead of a hardcoded
 	# node path (paths break as soon as main is nested under a test driver).
 	add_to_group("player")
+	_build_weapons()
+	_build_shield_ring()
+
+## WeaponSystem child (raiden rebuild). Falls back to the legacy single-weapon
+## path when the script is missing so headless/old scenes keep working.
+func _build_weapons() -> void:
+	if not ResourceLoader.exists("res://Scripts/weapons/WeaponSystem.gd"):
+		return
+	weapons = load("res://Scripts/weapons/WeaponSystem.gd").new()
+	weapons.name = "weapons"
+	if bullet_scene != null and "bullet_scene" in weapons:
+		weapons.bullet_scene = bullet_scene
+	add_child(weapons)
+	if weapons.has_signal("fired"):
+		weapons.connect("fired", func(_wid, _pow) -> void: _spawn_muzzle_flash())
+	emit_signal("weapon_changed", weapons.weapon_id if weapons else "vulcan",
+		weapons.power if weapons else 1)
+
+func _build_shield_ring() -> void:
+	if not ResourceLoader.exists("res://fx/glow.png"):
+		return
+	_shield_ring = Sprite2D.new()
+	_shield_ring.name = "shield_ring"
+	_shield_ring.texture = load("res://fx/glow.png")
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_shield_ring.material = mat
+	_shield_ring.modulate = Color(0.55, 0.85, 1.0, 0.0)
+	_shield_ring.scale = Vector2(2.2, 2.2)
+	_shield_ring.z_index = 5
+	add_child(_shield_ring)
+	_shield_ring.visible = false
 
 func _physics_process(delta):
 	_auto_aim()
+	_tick_defenses(delta)
 	_fire_cooldown -= delta
 	if _fire_cooldown <= 0.0:
 		shoot()
@@ -126,6 +176,14 @@ func _auto_aim():
 func shoot():
 	if _overheated:
 		return
+	# Raiden rebuild: the WeaponSystem child owns cadence/energy/bullet style
+	# for all six weapons. Legacy single-weapon path stays as a fallback for
+	# scenes without the weapons node (old tests, headless drivers).
+	if weapons != null and weapons.has_method("try_fire"):
+		if weapons.call("try_fire"):
+			return
+		_enter_overheat()
+		return
 	if energy >= 5:
 		var bullet := PoolUtil.spawn(self, "bullet", bullet_scene)
 		if bullet != null:
@@ -142,6 +200,100 @@ func shoot():
 			_enter_overheat()
 	else:
 		_enter_overheat()
+
+## Raiden rebuild: shield/invulnerability tick + visual states.
+func _tick_defenses(delta: float) -> void:
+	if shield_time > 0.0:
+		shield_time = maxf(0.0, shield_time - delta)
+		if shield_time == 0.0:
+			emit_signal("shield_changed", false)
+	if _shield_ring != null:
+		_shield_ring.visible = shield_time > 0.0
+		if shield_time > 0.0:
+			var pulse := 2.0 + 0.25 * sin(float(Engine.get_frames_drawn()) * 0.25)
+			_shield_ring.scale = Vector2(pulse, pulse)
+			_shield_ring.modulate.a = 0.35 + 0.15 * sin(float(Engine.get_frames_drawn()) * 0.3)
+	if invuln_time > 0.0:
+		invuln_time = maxf(0.0, invuln_time - delta)
+		var sprite := get_node_or_null("sprite")
+		if sprite != null:
+			sprite.modulate.a = 0.35 if fmod(invuln_time, 0.2) < 0.1 else 1.0
+		if invuln_time == 0.0 and sprite != null:
+			sprite.modulate.a = 1.0
+
+## Bomb button entry point (HUD). Returns true when a bomb was consumed.
+func use_bomb() -> bool:
+	if weapons != null and weapons.has_method("use_bomb"):
+		return bool(weapons.call("use_bomb"))
+	return false
+
+## Apply a power-up kind (P/W/B/S/H/L/E). Called on PowerPickup contact.
+func _apply_powerup(kind: String) -> void:
+	match kind:
+		"P":
+			if weapons != null and weapons.has_method("upgrade_power"):
+				weapons.call("upgrade_power")
+				emit_signal("weapon_changed", weapons.weapon_id, weapons.power)
+		"W":
+			if weapons != null and weapons.has_method("set_weapon"):
+				var ids: Array = []
+				if ResourceLoader.exists("res://Scripts/weapons/WeaponDefs.gd"):
+					ids = load("res://Scripts/weapons/WeaponDefs.gd").call("weapon_ids")
+				ids = ids.filter(func(id): return id != (weapons.weapon_id if weapons else ""))
+				if not ids.is_empty():
+					weapons.call("set_weapon", ids[randi() % ids.size()])
+					emit_signal("weapon_changed", weapons.weapon_id, weapons.power)
+		"B":
+			if weapons != null:
+				weapons.bombs = mini(5, int(weapons.bombs) + 1)
+		"S":
+			shield_time = SHIELD_SECONDS
+			emit_signal("shield_changed", true)
+		"H":
+			add_health(30)
+		"L":
+			lives += 1
+			emit_signal("lives_changed", lives)
+		"E":
+			set_energy(100)
+			is_energy_reloading = false
+			_overheated = false
+	_create_info(kind, PowerPickupScript.kind_color(kind))
+
+## Lose one life: respawn with invulnerability, or final game over at 0.
+func _lose_life() -> void:
+	if lives > 1:
+		lives -= 1
+		emit_signal("lives_changed", lives)
+		emit_signal("life_lost", lives)
+		respawn()
+	else:
+		lives = 0
+		emit_signal("lives_changed", 0)
+		emit_signal("death", score)
+
+func respawn() -> void:
+	position = Vector2.ZERO
+	rotation = 0.0
+	linear_velocity = Vector2.ZERO
+	move_input = Vector2.ZERO
+	health = 100
+	energy = 100
+	is_energy_reloading = false
+	_overheated = false
+	invuln_time = RESPAWN_INVULN
+	shield_time = 0.0
+	if weapons != null and weapons.has_method("downgrade_power"):
+		weapons.call("downgrade_power")
+		emit_signal("weapon_changed", weapons.weapon_id, weapons.power)
+	emit_signal("health_changed", health)
+	emit_signal("energy_changed", energy)
+	# Raiden-style respawn clear: wipe hostiles within 320 px so the player
+	# never respawns inside a bullet wall.
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if is_instance_valid(e) and e is Node2D and position.distance_to(e.position) < 320.0:
+			if e.has_method("destroy"):
+				e.call("destroy")
 
 func _spawn_muzzle_flash() -> void:
 	var flash := PoolUtil.spawn_fx(self, "muzzle_flash", muzzle_flash)
@@ -183,6 +335,9 @@ func stop_turbine():
 		$thruster_core.emitting = false
 
 func add_health(amount):
+	# Raiden rebuild: shield and post-respawn invulnerability eat damage.
+	if amount < 0 and (shield_time > 0.0 or invuln_time > 0.0):
+		return
 	health = clamp(health + amount, 0, 100)
 	if amount < 0:
 		# VFX: subtle red impact flash on the shared post pass (no-op headless).
@@ -191,7 +346,7 @@ func add_health(amount):
 	_create_info(str(amount) + "HP", Color(1, 0, 0) if amount < 0 else Color(0, 1, 0))
 	emit_signal("health_changed", health)
 	if health == 0:
-		emit_signal("death", score)
+		_lose_life()
 
 ## Authoritative setters. HUD._apply_damage / _apply_energy_drain and
 ## main_menu._ready() call these; they must stay defined or every one of those
@@ -210,6 +365,12 @@ func add_energy(amount):
 
 func add_score(amount):
 	score = max(0, score + amount)
+	# Raiden rebuild: extra life every 100k points.
+	while score >= _next_extra_life:
+		lives += 1
+		_next_extra_life += EXTRA_LIFE_STEP
+		emit_signal("lives_changed", lives)
+		_create_info("1UP", Color(1.0, 0.6, 0.9))
 	emit_signal("score_changed", score)
 
 func _on_player_body_entered(body):
@@ -220,6 +381,9 @@ func _on_player_body_entered(body):
 		if health_penalty > 0:
 			PoolUtil.shake(self, 4.0 + 14.0 * crash_velocity)
 		add_health(-health_penalty)
+	elif body is PowerPickupScript:
+		_apply_powerup(body.kind)
+		body.pickup(self)
 	elif body is PickUp:
 		body.pickup(self)
 
@@ -239,6 +403,17 @@ func restart():
 	_fire_cooldown = 0.0
 	_overheated = false
 	is_energy_reloading = false
+	lives = 3
+	_next_extra_life = EXTRA_LIFE_STEP
+	shield_time = 0.0
+	invuln_time = 0.0
+	if weapons != null:
+		weapons.power = 1
+		weapons.bombs = 3
+		if weapons.has_method("set_weapon"):
+			weapons.call("set_weapon", "vulcan")
+		emit_signal("weapon_changed", weapons.weapon_id, weapons.power)
+	emit_signal("lives_changed", lives)
 	add_health(100)
 	add_energy(100)
 	add_score(-score)

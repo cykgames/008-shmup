@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://Scenes/enemies/enemy.tscn" id="1"]
+[ext_resource type="Script" path="res://Scripts/enemies/Splitter.gd" id="2"]
+
+[node name="splitter" instance=ExtResource("1")]
+script = ExtResource("2")
+speed = 2.5
+hp = 3
+points = 20
+
+[node name="shape" parent="." index="1"]
+polygon = PackedVector2Array(0, -20, 14.1, -14.1, 20, 0, 14.1, 14.1, 0, 20, -14.1, 14.1, -20, 0, -14.1, -14.1)

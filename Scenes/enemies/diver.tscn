@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://Scenes/enemies/enemy.tscn" id="1"]
+[ext_resource type="Script" path="res://Scripts/enemies/Diver.gd" id="2"]
+
+[node name="diver" instance=ExtResource("1")]
+script = ExtResource("2")
+speed = 3.0
+hp = 2
+points = 20
+
+[node name="shape" parent="." index="1"]
+polygon = PackedVector2Array(0, -22, 14, 10, 0, 18, -14, 10)

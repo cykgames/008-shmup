@@ -1,4 +1,4 @@
-[gd_scene load_steps=27 format=3 uid="uid://snbqvn4mnq8"]
+[gd_scene load_steps=28 format=3 uid="uid://snbqvn4mnq8"]
 
 [ext_resource type="PackedScene" uid="uid://b7263h8suqew7" path="res://Scenes/gui/hud.tscn" id="1"]
 [ext_resource type="PackedScene" uid="uid://bxckqn6d5t02p" path="res://Scenes/player.tscn" id="3"]
@@ -14,6 +14,7 @@
 [ext_resource type="Script" path="res://Scripts/BackgroundDirector.gd" id="13"]
 [ext_resource type="Script" path="res://Scripts/PoolManager.gd" id="14"]
 [ext_resource type="Script" path="res://Scripts/WaveDirector.gd" id="15"]
+[ext_resource type="Script" path="res://Scripts/levels/LevelRunner.gd" id="27"]
 [ext_resource type="PackedScene" path="res://Scenes/player_bullet.tscn" id="16"]
 [ext_resource type="PackedScene" path="res://Scenes/enemies/weaver_enemy.tscn" id="17"]
 [ext_resource type="PackedScene" path="res://Scenes/enemies/tank_enemy.tscn" id="18"]
@@ -82,6 +83,10 @@ autostart = true
 
 [node name="wave_director" type="Node" parent="." groups=["restartable"]]
 script = ExtResource("15")
+
+[node name="level_runner" type="Node" parent="."]
+script = ExtResource("27")
+simple_enemy = ExtResource("11")
 
 [connection signal="death" from="player" to="game_manager" method="_on_player_death"]
 [connection signal="death" from="player" to="hud" method="_on_player_death"]

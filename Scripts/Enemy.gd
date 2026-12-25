@@ -14,6 +14,24 @@ const Player = preload("res://Scripts/Player.gd")
 @export var info_text: PackedScene
 @export var spark: PackedScene
 
+## Raiden rebuild: base grunts also roll for power-up drops on death (the
+## new enemy types emit their own drop_roll with tuned odds; this is the
+## fallback path for simple/weaver/tank). Listened to by LevelRunner.
+signal drop_roll(pos: Vector2, elite: bool)
+## Base drop chance per kill (weapons_pickups.md: ~8% grunt kill).
+@export var drop_chance: float = 0.08
+## Per-death guard so a subclass that emits its own drop_roll (always, with
+## its own odds) does not get a second base roll on top via destroy().
+var _drop_emitted := false
+
+## Idempotent drop emit: subclasses call this from their destroy() overrides;
+## the base destroy() calls it for the random base-grunt roll.
+func emit_drop(pos: Vector2, elite: bool) -> void:
+	if _drop_emitted:
+		return
+	_drop_emitted = true
+	emit_signal("drop_roll", pos, elite)
+
 @export var speed: float
 ## straight = base homing chase, weave = lateral oscillation, hold = slow drift.
 @export var move_pattern: StringName = &"straight"
@@ -49,6 +67,7 @@ func setup(pos, dist = 1000):
 	move_local_y(-dist)
 	_hp_left = maxi(1, hp)
 	_age = 0.0
+	_drop_emitted = false
 
 func _physics_process(delta):
 	_age += delta
@@ -103,4 +122,6 @@ func destroy():
 	var new_explosion := PoolUtil.spawn_fx(self, "explosion", explosion)
 	if new_explosion != null:
 		new_explosion.call("setup", position)
+	if not _drop_emitted and drop_chance > 0.0 and randf() < drop_chance:
+		emit_drop(position, false)
 	PoolUtil.despawn(self)

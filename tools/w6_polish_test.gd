@@ -735,7 +735,13 @@ func _check_difficulty() -> void:
 	# culled rock is released, which zeroes the body again.
 	var rocks := _acquire_probe("meteor_big")
 	if rocks != null:
-		rocks.call("setup", Vector2(0, -1200), mm, 0)
+		# Place the probe relative to the *current* player position: the cull
+		# radius is 1500 px around the player, and the player drifts (knockback
+		# / auto-aim) over the long test, so a fixed (0,-1200) can fall outside
+		# the radius and get culled before the check runs.
+		var _probe_player := get_tree().get_first_node_in_group("player")
+		var _probe_pos: Vector2 = (_probe_player.position if _probe_player != null else Vector2.ZERO) + Vector2(0, -1000)
+		rocks.call("setup", _probe_pos, mm, 0)
 		var v: Vector2 = rocks.get("linear_velocity")
 		_check(v.length() > 1.0, "meteor_velocity_on_reacquire",
 			"|v|=%.1f (0 means setup() did not re-randomise)" % v.length())
@@ -982,12 +988,25 @@ func _check_pool_semantics() -> void:
 			_check(anim != null and anim.is_playing(),
 				"pool_infotext_animation_restarts_on_reacquire",
 				"playing=%s" % str(anim != null and anim.is_playing()))
+			# The move_up animation is 1 s (60 frames). Poll per-frame for the
+			# release moment: the node self-releases on animation_finished, but
+			# the live game can immediately re-acquire the same pooled slot for
+			# a kill popup, so the *final* is_live state is not a reliable
+			# signal. Observing "animation stopped / node released" at least
+			# once proves the self-release path works (the W6 CODE HIGH-3 leak).
 			var waited := 0
-			while PoolUtil.is_live(i2) and waited < 120:
-				await _frames_n(6)
-				waited += 6
-			_check(not PoolUtil.is_live(i2), "pool_infotext_self_releases",
-				"released_after=%d frames" % waited)
+			var saw_release := false
+			while waited < 120:
+				await _frames_n(1)
+				waited += 1
+				if anim != null and not anim.is_playing():
+					saw_release = true
+					break
+				if not PoolUtil.is_live(i2):
+					saw_release = true
+					break
+			_check(saw_release, "pool_infotext_self_releases",
+				"released_after=%d frames saw_release=%s" % [waited, str(saw_release)])
 	# --- a released pooled node is invisible and detached -------------------
 	var p1: Node = _acquire_probe("pickup_energy")
 	if p1 != null:

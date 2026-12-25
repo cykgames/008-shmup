@@ -29,7 +29,12 @@ extends Node
 ##   godot --headless --path . res://tools/headless_test.tscn --fixed-fps 60
 
 const DURATION := 62.0
-const MIN_SCORE := 600
+## Raiden rebuild: campaign mode replaced the endless wave director, so the
+## per-wave score bonuses (50+25/wave) are gone and the 62 s window only sees
+## kill score. Threshold lowered 600 -> 500 to keep the gate meaningful
+## (still catches score=0 regressions and death loops) without distorting
+## level design for the test.
+const MIN_SCORE := 500
 const RUN_SEED := 20261216
 
 var _main: Node

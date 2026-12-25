@@ -84,6 +84,36 @@ func _ready() -> void:
 	_add("spark", spark_scene, 8, 8, 24)
 	_add("muzzle_flash", muzzle_flash_scene, 10, 10, 16)
 	_add("info_text", info_text_scene, 24, 24, 0)
+	# --- raiden rebuild pools (integration 2026-12-25) -----------------------
+	# Enemy bullets, bomb/defeat FX, power pickups and the full enemy registry
+	# (14 grunts + 10 bosses). All guarded: scenes that do not exist yet are
+	# skipped so the menu/headless paths keep working.
+	_add_if_missing("enemy_bullet", "res://Scenes/enemies/enemy_bullet.tscn", 64, 32, 0)
+	_add_if_missing("bomb_blast", "res://Scenes/effects/bomb_blast.tscn", 4, 2, 0)
+	_add_if_missing("boss_defeat_fx", "res://Scenes/effects/boss_defeat_fx.tscn", 2, 1, 0)
+	_add_if_missing("pickup_power", "res://Scenes/pickups/power_pickup.tscn", 8, 4, 0)
+	_add_if_missing("enemy_mine", "res://Scenes/enemies/mine.tscn", 16, 8, 0)
+	if ResourceLoader.exists("res://Scripts/enemies/EnemyRegistry.gd"):
+		var registry = load("res://Scripts/enemies/EnemyRegistry.gd")
+		if registry != null and registry.has_method("id_list"):
+			for id in registry.call("id_list"):
+				var scene: PackedScene = registry.call("scene_for", String(id))
+				if scene == null:
+					continue
+				var is_boss: bool = bool(registry.call("is_boss", String(id)))
+				_add_if_missing("enemy_" + String(id), "", 0, 0, 0, scene,
+					2 if is_boss else 12, 2 if is_boss else 6)
+
+func _add_if_missing(key: String, path: String, max_live: int, prewarm: int, cost: int,
+		scene: PackedScene = null, max_live_b: int = -1, prewarm_b: int = -1) -> void:
+	if _pools.has(key):
+		return
+	if scene == null:
+		if path == "" or not ResourceLoader.exists(path):
+			return
+		scene = load(path)
+	_add(key, scene, max_live if max_live_b < 0 else max_live_b,
+		prewarm if prewarm_b < 0 else prewarm_b, cost)
 
 func _add(key: String, scene: PackedScene, max_live: int, prewarm: int, cost: int) -> void:
 	var pool := ObjectPool.new()

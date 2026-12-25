@@ -19,6 +19,11 @@ const KIND_STAR_STREAKS := "star_streaks"
 const KIND_DUST_GRID := "dust_grid"
 const KIND_PLANET := "planet_far"
 const KIND_DEBRIS := "debris_field"
+const KIND_ICE_CRACKS := "ice_cracks"
+const KIND_LAVA_FLOW := "lava_flow"
+const KIND_BUBBLE_COLUMNS := "bubble_columns"
+const KIND_CITY_GRID := "city_grid"
+const KIND_SOLAR_FLARE := "solar_flare"
 
 const THEMES: Array = [
 	{
@@ -84,6 +89,63 @@ const THEMES: Array = [
 				"tint": Color(0.92, 0.96, 1.0, 0.90)},
 		],
 	},
+	{
+		"name": "Ice Rift",
+		"layers": [
+			{"kind": KIND_ICE_CRACKS, "speed": 0.09, "scale": 1.00, "seed": 171,
+				"tint": Color(0.78, 0.90, 1.0, 0.85)},
+			{"kind": KIND_STAR_POINTS, "speed": 0.30, "scale": 1.00, "seed": 173,
+				"tint": Color(0.92, 0.97, 1.0, 0.90)},
+			{"kind": KIND_STAR_STREAKS, "speed": 0.55, "scale": 1.00, "seed": 179,
+				"tint": Color(0.85, 0.93, 1.0, 0.85)},
+		],
+	},
+	{
+		"name": "Lava Foundry",
+		"layers": [
+			{"kind": KIND_LAVA_FLOW, "speed": 0.11, "scale": 1.00, "seed": 181,
+				"tint": Color(1.0, 0.55, 0.25, 0.85)},
+			{"kind": KIND_STAR_POINTS, "speed": 0.28, "scale": 1.00, "seed": 191,
+				"tint": Color(1.0, 0.92, 0.82, 0.80)},
+			{"kind": KIND_DEBRIS, "speed": 0.50, "scale": 1.00, "seed": 193,
+				"offset_x": 140, "offset_y": 260,
+				"tint": Color(0.85, 0.62, 0.48, 0.90)},
+		],
+	},
+	{
+		"name": "Bubble Abyss",
+		"layers": [
+			{"kind": KIND_BUBBLE_COLUMNS, "speed": 0.13, "scale": 1.00, "seed": 197,
+				"tint": Color(0.55, 0.95, 0.90, 0.85)},
+			{"kind": KIND_STAR_POINTS, "speed": 0.34, "scale": 1.00, "seed": 199,
+				"tint": Color(0.85, 0.98, 1.0, 0.85)},
+			{"kind": KIND_DUST_GRID, "speed": 0.58, "scale": 1.00, "seed": 211,
+				"tint": Color(0.45, 0.85, 0.85, 0.55)},
+		],
+	},
+	{
+		"name": "Neon City",
+		"layers": [
+			{"kind": KIND_CITY_GRID, "speed": 0.15, "scale": 1.00, "seed": 223,
+				"tint": Color(0.95, 0.55, 1.0, 0.85)},
+			{"kind": KIND_STAR_POINTS, "speed": 0.32, "scale": 1.00, "seed": 227,
+				"tint": Color(0.95, 0.95, 1.0, 0.85)},
+			{"kind": KIND_STAR_STREAKS, "speed": 0.60, "scale": 1.00, "seed": 229,
+				"tint": Color(1.0, 0.80, 0.95, 0.85)},
+		],
+	},
+	{
+		"name": "Solar Hive",
+		"layers": [
+			{"kind": KIND_SOLAR_FLARE, "speed": 0.10, "scale": 1.00, "seed": 233,
+				"tint": Color(1.0, 0.85, 0.45, 0.85)},
+			{"kind": KIND_STAR_POINTS, "speed": 0.30, "scale": 1.00, "seed": 239,
+				"tint": Color(1.0, 0.97, 0.88, 0.90)},
+			{"kind": KIND_DEBRIS, "speed": 0.52, "scale": 1.00, "seed": 241,
+				"offset_x": 60, "offset_y": 420,
+				"tint": Color(0.90, 0.78, 0.55, 0.90)},
+		],
+	},
 ]
 
 static func count() -> int:
@@ -101,4 +163,6 @@ static func layers_of(index: int) -> Array:
 
 static func kind_catalog() -> Array[String]:
 	return [KIND_NEBULA, KIND_STAR_POINTS, KIND_STAR_STREAKS,
-		KIND_DUST_GRID, KIND_PLANET, KIND_DEBRIS]
+		KIND_DUST_GRID, KIND_PLANET, KIND_DEBRIS,
+		KIND_ICE_CRACKS, KIND_LAVA_FLOW, KIND_BUBBLE_COLUMNS,
+		KIND_CITY_GRID, KIND_SOLAR_FLARE]

@@ -78,13 +78,19 @@ var _mm: Node = null
 var _hud: Node = null
 var _t := 0.0
 
+## Raiden rebuild: campaign mode (LevelRunner) replaces the endless wave
+## director. GameManager flips this off when a campaign level starts; the
+## endless path (and the W6 tests that drive it directly) keeps it on.
+var enabled := true
+
 func _ready() -> void:
 	add_to_group("restartable")
 	_bg = get_node_or_null(background_path)
 	_em = get_node_or_null(enemy_manager_path)
 	_mm = get_node_or_null(meteor_manager_path)
 	_hud = get_node_or_null(hud_path)
-	goto_wave(0)
+	if enabled:
+		goto_wave(0)
 
 func wave_defs() -> Array:
 	return WAVES
@@ -150,6 +156,8 @@ func _award_bonus(amount: int) -> void:
 		_hud.call("announce_score", amount)
 
 func _physics_process(delta: float) -> void:
+	if not enabled:
+		return
 	_t += delta
 	var duration := clampf(float(WAVES[current_wave].get("duration", 30.0)), 1.0, 600.0)
 	if _t >= duration:

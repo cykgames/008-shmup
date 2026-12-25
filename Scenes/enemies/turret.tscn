@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://Scenes/enemies/enemy.tscn" id="1"]
+[ext_resource type="Script" path="res://Scripts/enemies/Turret.gd" id="2"]
+
+[node name="turret" instance=ExtResource("1")]
+script = ExtResource("2")
+speed = 3.0
+hp = 5
+points = 45
+
+[node name="shape" parent="." index="1"]
+polygon = PackedVector2Array(0, -20, 14.1, -14.1, 20, 0, 14.1, 14.1, 0, 20, -14.1, 14.1, -20, 0, -14.1, -14.1)

@@ -1,0 +1,28 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://Scripts/enemies/bosses/BossLeviathan.gd" id="1"]
+[ext_resource type="PackedScene" path="res://Scenes/effects/explosion.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://Scenes/effects/info_text.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://Scenes/effects/spark_burst.tscn" id="4"]
+
+[node name="boss_leviathan" type="RigidBody2D"]
+freeze = true
+freeze_mode = 1
+mass = 0.01
+gravity_scale = 0.0
+max_contacts_reported = 10
+contact_monitor = true
+script = ExtResource("1")
+explosion = ExtResource("2")
+info_text = ExtResource("3")
+spark = ExtResource("4")
+speed = 2.0
+hp = 380
+points = 1900
+
+[node name="sprite" type="Sprite2D" parent="."]
+
+[node name="shape" type="CollisionPolygon2D" parent="."]
+polygon = PackedVector2Array(0, -34, 24, -24, 34, 0, 24, 24, 0, 34, -24, 24, -34, 0, -24, -24)
+
+[connection signal="body_entered" from="." to="." method="_on_enemy_body_entered"]

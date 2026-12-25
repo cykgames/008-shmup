@@ -8,6 +8,10 @@ const main_scene = preload("res://Scenes/main.tscn")
 
 var current_scene = SCENE.MAIN_MENU
 
+## Raiden rebuild: campaign level chosen in the level-select menu; GameManager
+## reads this when main.tscn boots.
+var next_level := 1
+
 func change_to_scene(scene):
 	var _result
 	match scene:

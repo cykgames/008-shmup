@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://Scenes/enemies/enemy.tscn" id="1"]
+[ext_resource type="Script" path="res://Scripts/enemies/Bomber.gd" id="2"]
+
+[node name="bomber" instance=ExtResource("1")]
+script = ExtResource("2")
+speed = 1.5
+hp = 4
+points = 50
+
+[node name="shape" parent="." index="1"]
+polygon = PackedVector2Array(-24, -10, 24, -10, 24, 14, -24, 14)

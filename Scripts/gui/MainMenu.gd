@@ -8,6 +8,7 @@ extends CanvasLayer
 
 var menu
 var settings
+var _level_select: Node = null
 
 func _ready():
 	menu = $menu
@@ -27,6 +28,33 @@ func _ready():
 		SceneManager.change_to_scene.call_deferred(SceneManager.SCENE.MAIN)
 
 func _on_play_pressed():
+	# Raiden rebuild: Play opens the 500-level campaign select instead of
+	# dropping straight into the scene.
+	_open_level_select()
+
+func _open_level_select() -> void:
+	if not ResourceLoader.exists("res://Scripts/gui/LevelSelect.gd"):
+		SceneManager.change_to_scene(SceneManager.SCENE.MAIN)
+		return
+	if _level_select == null or not is_instance_valid(_level_select):
+		_level_select = load("res://Scripts/gui/LevelSelect.gd").new()
+		_level_select.name = "level_select"
+		add_child(_level_select)
+		if _level_select.has_signal("level_chosen"):
+			_level_select.connect("level_chosen", _on_level_chosen)
+		if _level_select.has_signal("back_pressed"):
+			_level_select.connect("back_pressed", _on_level_select_back)
+	menu.hide()
+	_level_select.show()
+
+func _on_level_select_back() -> void:
+	if _level_select != null and is_instance_valid(_level_select):
+		_level_select.queue_free()
+	_level_select = null
+	menu.show()
+
+func _on_level_chosen(level: int) -> void:
+	SceneManager.next_level = clampi(level, 1, 500)
 	SceneManager.change_to_scene(SceneManager.SCENE.MAIN)
 
 func _on_settings_pressed():

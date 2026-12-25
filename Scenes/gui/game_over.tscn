@@ -74,6 +74,12 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 30
 text = "Restart"
 
+[node name="continue_btn" type="Button" parent="container/vbox"]
+custom_minimum_size = Vector2(560, 96)
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+text = "Continue (same level)"
+
 [node name="quit" type="Button" parent="container/vbox"]
 custom_minimum_size = Vector2(560, 96)
 layout_mode = 2
@@ -81,4 +87,5 @@ theme_override_font_sizes/font_size = 30
 text = "Quit"
 
 [connection signal="pressed" from="container/vbox/restart" to="." method="_on_restart_pressed"]
+[connection signal="pressed" from="container/vbox/continue_btn" to="." method="_on_continue_pressed"]
 [connection signal="pressed" from="container/vbox/quit" to="." method="_on_quit_pressed"]

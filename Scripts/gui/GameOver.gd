@@ -22,5 +22,14 @@ func _on_restart_pressed():
 	get_parent().remove_child(self)
 	queue_free()
 
+func _on_continue_pressed():
+	# Raiden rebuild: retry the same campaign level with fresh lives instead
+	# of a full restart. The game_manager node hosts continue_run().
+	var gm := get_parent().get_node_or_null("game_manager")
+	get_parent().remove_child(self)
+	queue_free()
+	if gm != null and gm.has_method("continue_run"):
+		gm.call("continue_run")
+
 func _on_quit_pressed():
 	get_tree().quit()

@@ -24,6 +24,17 @@ var _popups: Array[Label] = []
 var _popup_tweens: Array = []
 var _popup_next := 0
 
+## Raiden rebuild HUD: lives, weapon/power read-out, bomb button, boss bar,
+## level badge. All built in code (same pattern as the touch UI) so no .tscn
+## surgery is needed.
+var _lives_label: Label
+var _weapon_label: Label
+var _level_label: Label
+var _bomb_button: Button
+var _boss_bar: ProgressBar
+var _boss_name: Label
+var _boss_box: Control
+
 ## Fixed popup pool size -- score_popup_pool_size() is asserted by the W6 test.
 const SCORE_POPUP_COUNT := 8
 
@@ -41,8 +52,155 @@ func _ready():
 	_wave_banner = find_child("wave_banner") as Label
 	_build_touch_ui()
 	_build_score_popups()
+	_build_raiden_ui()
 	set_health(health.value)
 	set_energy(energy.value)
+
+## Raiden rebuild HUD widgets (code-built, touch-friendly).
+func _build_raiden_ui():
+	var font: Font = load("res://Fonts/Comfortaa-Bold.ttf")
+
+	# Lives: under the score column (top-right).
+	_lives_label = Label.new()
+	_lives_label.add_theme_font_override("font", font)
+	_lives_label.add_theme_font_size_override("font_size", 26)
+	_lives_label.add_theme_color_override("font_color", Color(1.0, 0.75, 0.85))
+	_lives_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.85))
+	_lives_label.add_theme_constant_override("outline_size", 6)
+	_lives_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lives_label.text = "LIVES 3"
+	_lives_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_lives_label.offset_left = -260.0
+	_lives_label.offset_right = -24.0
+	_lives_label.offset_top = 96.0
+	_lives_label.offset_bottom = 132.0
+	_lives_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	add_child(_lives_label)
+
+	# Level badge: top-center.
+	_level_label = Label.new()
+	_level_label.add_theme_font_override("font", font)
+	_level_label.add_theme_font_size_override("font_size", 24)
+	_level_label.add_theme_color_override("font_color", Color(0.8, 0.95, 1.0))
+	_level_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.85))
+	_level_label.add_theme_constant_override("outline_size", 6)
+	_level_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_level_label.text = ""
+	_level_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_level_label.offset_left = -120.0
+	_level_label.offset_right = 120.0
+	_level_label.offset_top = 12.0
+	_level_label.offset_bottom = 46.0
+	_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(_level_label)
+
+	# Weapon + power pips: left edge, below the hull bars.
+	_weapon_label = Label.new()
+	_weapon_label.add_theme_font_override("font", font)
+	_weapon_label.add_theme_font_size_override("font_size", 22)
+	_weapon_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.45))
+	_weapon_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.85))
+	_weapon_label.add_theme_constant_override("outline_size", 6)
+	_weapon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_label.text = ""
+	_weapon_label.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_weapon_label.offset_left = 24.0
+	_weapon_label.offset_right = 360.0
+	_weapon_label.offset_top = 150.0
+	_weapon_label.offset_bottom = 184.0
+	add_child(_weapon_label)
+
+	# Bomb button: bottom-right, big touch target.
+	_bomb_button = Button.new()
+	_bomb_button.add_theme_font_override("font", font)
+	_bomb_button.add_theme_font_size_override("font_size", 24)
+	_bomb_button.text = "BOMB\n3"
+	_bomb_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_bomb_button.offset_left = -190.0
+	_bomb_button.offset_right = -30.0
+	_bomb_button.offset_top = -210.0
+	_bomb_button.offset_bottom = -70.0
+	_bomb_button.pressed.connect(_on_bomb_pressed)
+	add_child(_bomb_button)
+
+	# Boss bar: top-center under the level badge, hidden until a boss spawns.
+	_boss_box = Control.new()
+	_boss_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_boss_box.offset_left = -260.0
+	_boss_box.offset_right = 260.0
+	_boss_box.offset_top = 52.0
+	_boss_box.offset_bottom = 110.0
+	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_box.visible = false
+	add_child(_boss_box)
+
+	_boss_name = Label.new()
+	_boss_name.add_theme_font_override("font", font)
+	_boss_name.add_theme_font_size_override("font_size", 20)
+	_boss_name.add_theme_color_override("font_color", Color(1.0, 0.5, 0.45))
+	_boss_name.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.85))
+	_boss_name.add_theme_constant_override("outline_size", 5)
+	_boss_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_name.offset_left = 0.0
+	_boss_name.offset_right = 520.0
+	_boss_name.offset_top = 0.0
+	_boss_name.offset_bottom = 28.0
+	_boss_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_box.add_child(_boss_name)
+
+	_boss_bar = ProgressBar.new()
+	_boss_bar.min_value = 0.0
+	_boss_bar.max_value = 1.0
+	_boss_bar.value = 1.0
+	_boss_bar.show_percentage = false
+	_boss_bar.offset_left = 10.0
+	_boss_bar.offset_right = 510.0
+	_boss_bar.offset_top = 30.0
+	_boss_bar.offset_bottom = 52.0
+	_boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_box.add_child(_boss_bar)
+
+func set_lives(n: int) -> void:
+	if _lives_label != null:
+		_lives_label.text = "LIVES " + str(n)
+
+func set_weapon(id: String, power: int) -> void:
+	if _weapon_label == null:
+		return
+	var pips := ""
+	for i in range(power):
+		pips += "|"
+	_weapon_label.text = id.to_upper() + " " + pips
+
+func set_bombs(n: int) -> void:
+	if _bomb_button != null:
+		_bomb_button.text = "BOMB\n" + str(n)
+
+func show_level(n: int) -> void:
+	if _level_label != null:
+		_level_label.text = "LV " + str(n)
+
+func show_boss(boss_name: String) -> void:
+	if _boss_box == null:
+		return
+	_boss_name.text = boss_name.to_upper()
+	_boss_bar.value = 1.0
+	_boss_box.visible = true
+
+func set_boss_hp(cur: float, max_hp: float) -> void:
+	if _boss_bar == null:
+		return
+	_boss_bar.max_value = maxf(max_hp, 1.0)
+	_boss_bar.value = cur
+
+func hide_boss() -> void:
+	if _boss_box != null:
+		_boss_box.visible = false
+
+func _on_bomb_pressed() -> void:
+	if player != null and is_instance_valid(player) and player.has_method("use_bomb"):
+		if player.call("use_bomb"):
+			set_bombs(int(player.weapons.bombs) if player.weapons != null else 0)
 
 func _build_touch_ui():
 	# Anchored joystick (bottom-left), identical footprint to 002-obby.
