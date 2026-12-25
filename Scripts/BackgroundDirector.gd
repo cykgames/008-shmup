@@ -43,6 +43,11 @@ const TILE := 512
 const NEBULA_GEN_SIZE := 128
 const PLANET_MIRROR := Vector2(1180, 1560)
 const DEBRIS_MIRROR := Vector2(760, 980)
+## Scene landmark kinds tile once per large period so a focal landmark reads
+## as one anchored object (rule-of-thirds / horizon framing via offset_x/y),
+## not a repeating wallpaper. Atmosphere kinds (cloud_bank, haze_band) keep
+## tile-size mirroring.
+const LANDMARK_MIRROR := Vector2(1536, 1536)
 ## Rows of the nebula FBM loop paid per frame during the menu prewarm. The
 ## full 128-row build costs ~50 ms in GDScript; 8 rows keeps each slice near
 ## 3 ms (W6 review N-01).
@@ -76,6 +81,9 @@ static var _streak_tex: Texture2D = null
 static var _twinkle_tex: Texture2D = null
 
 var _theme_index := 0
+var _scene_index := -1
+var _scene_palette := Color(0.5, 0.6, 0.9, 1.0)
+var _scene_fog := 0.3
 var _kinds: Array[String] = []
 var _speeds: Array[float] = []
 
@@ -285,6 +293,15 @@ func _queue_prewarm() -> void:
 				continue
 			if not _prewarm_queue.has(key):
 				_prewarm_queue.append(key)
+	# Scene overlay textures too, so apply_scene() after prewarm is node
+	# surgery only (same 25 ms frame budget as apply_theme).
+	for scene in BackgroundThemes.SCENES:
+		for spec in scene["layers"]:
+			var key := String(spec["kind"]) + ":" + str(int(spec["seed"]))
+			if _tex_cache.has(key) and is_instance_valid(_tex_cache[key]):
+				continue
+			if not _prewarm_queue.has(key):
+				_prewarm_queue.append(key)
 
 ## Pay one slice of the queue per frame. Nebula seeds are sliced row-band by
 ## row-band (~3 ms/frame); the cheap kinds (stars, grid, planet, debris) build
@@ -327,6 +344,11 @@ func current_theme() -> int:
 
 func apply_theme(index: int) -> void:
 	_theme_index = clampi(index, 0, theme_count() - 1)
+	# Plain theme application clears any scene state: no overlay leftovers,
+	# default palette/fog (the fresh base rect below is already default).
+	_scene_index = -1
+	_scene_palette = Color(0.5, 0.6, 0.9, 1.0)
+	_scene_fog = 0.3
 	for child in get_children():
 		remove_child(child)
 		child.free()
@@ -349,6 +371,58 @@ func apply_theme(index: int) -> void:
 	# 0.5x parallax fills the rest of the viewport at low alpha, so the nebula
 	# reads as one continuous field at every camera position.
 	_add_nebula_backdrop()
+
+# ---------------------------------------------------------------- scene API
+
+## 50 composed scenes (5 sub-biomes per chapter). Parent calls
+## bg.apply_scene(BackgroundThemes.scene_of(level)) from LevelRunner.
+func scene_count() -> int:
+	return BackgroundThemes.scene_count()
+
+func scene_name(index: int) -> String:
+	return BackgroundThemes.scene_name(index)
+
+func scene_of(level: int) -> int:
+	return BackgroundThemes.scene_of(level)
+
+func current_scene() -> int:
+	return _scene_index
+
+func current_palette() -> Color:
+	return _scene_palette
+
+func current_fog() -> float:
+	return _scene_fog
+
+func scene_fingerprint(index: int) -> String:
+	return BackgroundThemes.scene_fingerprint(index)
+
+## Apply a scene: base theme via the existing apply_theme() path (which
+## clears all children, so no stale scene layers survive), then the scene's
+## overlay layers on top, then palette/fog on the base fill. Overlay speeds
+## are authored in depth bands (far 0.05-0.15, mid 0.2-0.38, near 0.45-0.7)
+## with modest alpha so the central play area stays calm.
+func apply_scene(index: int) -> void:
+	var clamped := clampi(index, 0, scene_count() - 1)
+	apply_theme(BackgroundThemes.scene_theme(clamped))
+	_scene_index = clamped
+	_scene_palette = BackgroundThemes.scene_palette(clamped)
+	_scene_fog = BackgroundThemes.scene_fog(clamped)
+	for spec in BackgroundThemes.scene_layers(clamped):
+		_build_layer(spec)
+	_apply_scene_palette()
+
+## Cheap palette/fog: tint the opaque base fill toward the scene palette by
+## the fog amount. No new nodes, no per-frame cost.
+func _apply_scene_palette() -> void:
+	if _base_canvas == null or not is_instance_valid(_base_canvas):
+		return
+	var rect := _base_canvas.get_node_or_null("base") as ColorRect
+	if rect == null:
+		return
+	var tint := Color(_scene_palette.r * 0.28, _scene_palette.g * 0.28,
+		_scene_palette.b * 0.28, 1.0)
+	rect.color = BASE_GRADIENT_BOTTOM.lerp(tint, clampf(_scene_fog, 0.0, 1.0) * 0.65)
 
 
 ## VFX2: oversized low-alpha copy of the current theme's nebula sheet, on its
@@ -595,10 +669,15 @@ func _build_layer(spec: Dictionary) -> void:
 	sprite.name = "tile"
 	sprite.centered = false
 	sprite.scale = Vector2(scale_v, scale_v)
-	sprite.modulate = spec["tint"]
+	var tint: Color = spec["tint"]
+	if spec.has("alpha"):
+		tint.a = float(spec["alpha"])
+	sprite.modulate = tint
 	sprite.texture = _texture_for(kind, int(spec["seed"]))
 	var tile_size := sprite.texture.get_size() * scale_v
-	if kind == BackgroundThemes.KIND_PLANET:
+	if _is_landmark_kind(kind):
+		layer.motion_mirroring = LANDMARK_MIRROR * Vector2(scale_v, scale_v)
+	elif kind == BackgroundThemes.KIND_PLANET:
 		# Mirror spacing scales with the sprite: a 60 % larger planet must also
 		# appear less often, otherwise "bigger" reads as "same field, fatter"
 		# (W6 review VISUAL F-06).
@@ -651,8 +730,43 @@ static func _build_texture(kind: String, seed: int) -> Texture2D:
 			return ImageTexture.create_from_image(_city_grid_tile(seed))
 		BackgroundThemes.KIND_SOLAR_FLARE:
 			return ImageTexture.create_from_image(_solar_flare_tile(seed))
+		BackgroundThemes.KIND_ORBITAL_RING:
+			return ImageTexture.create_from_image(_orbital_ring_tile(seed))
+		BackgroundThemes.KIND_MEGASTRUCTURE:
+			return ImageTexture.create_from_image(_megastructure_tile(seed))
+		BackgroundThemes.KIND_WRECK_FIELD:
+			return ImageTexture.create_from_image(_wreck_field_tile(seed))
+		BackgroundThemes.KIND_SPIRE_RANGE:
+			return ImageTexture.create_from_image(_spire_range_tile(seed))
+		BackgroundThemes.KIND_CRYSTAL_FIELD:
+			return ImageTexture.create_from_image(_crystal_field_tile(seed))
+		BackgroundThemes.KIND_CLOUD_BANK:
+			return ImageTexture.create_from_image(_cloud_bank_tile(seed))
+		BackgroundThemes.KIND_HIVE_WALL:
+			return ImageTexture.create_from_image(_hive_wall_tile(seed))
+		BackgroundThemes.KIND_SOLAR_CORONA:
+			return ImageTexture.create_from_image(_solar_corona_tile(seed))
+		BackgroundThemes.KIND_CITY_TOWERS:
+			return ImageTexture.create_from_image(_city_towers_tile(seed))
+		BackgroundThemes.KIND_MOON_FAR:
+			return ImageTexture.create_from_image(_moon_far_tile(seed))
+		BackgroundThemes.KIND_HAZE_BAND:
+			return ImageTexture.create_from_image(_haze_band_tile(seed))
 		_:
 			return ImageTexture.create_from_image(_star_tile(seed, 120, 0.8, 2.0, false))
+
+## Landmark kinds get the large single-object mirror period; atmosphere
+## kinds (cloud_bank, haze_band) tile at tile size.
+static func _is_landmark_kind(kind: String) -> bool:
+	return kind == BackgroundThemes.KIND_ORBITAL_RING \
+		or kind == BackgroundThemes.KIND_MEGASTRUCTURE \
+		or kind == BackgroundThemes.KIND_WRECK_FIELD \
+		or kind == BackgroundThemes.KIND_SPIRE_RANGE \
+		or kind == BackgroundThemes.KIND_CRYSTAL_FIELD \
+		or kind == BackgroundThemes.KIND_HIVE_WALL \
+		or kind == BackgroundThemes.KIND_SOLAR_CORONA \
+		or kind == BackgroundThemes.KIND_CITY_TOWERS \
+		or kind == BackgroundThemes.KIND_MOON_FAR
 
 static func _rng(seed: int) -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
@@ -1092,4 +1206,353 @@ static func _solar_flare_tile(seed: int) -> Image:
 	for _i in 30:
 		_disc(img, rng.randi_range(0, TILE - 1), rng.randi_range(0, TILE - 1),
 			rng.randf_range(1.0, 2.4), Color(1.0, 0.9, 0.6, 0.4))
+	return img
+
+# ------------------------------------------------- scene landmark generators
+# All pure pixel math, deterministic per seed, cached by (kind, seed) via
+# _texture_for(). Landmarks are drawn anchored (no wrap) so offset_x/y in
+# the scene spec frames them on a rule-of-thirds / horizon position.
+
+static func _px(img: Image, x: int, y: int, col: Color) -> void:
+	if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+		return
+	img.set_pixel(x, y, col)
+
+## Non-wrapping source-over disc (landmarks must not duplicate at tile edges).
+static func _disc_nw(img: Image, cx: int, cy: int, radius: float, col: Color) -> void:
+	var r := maxf(radius, 0.35)
+	var ri := int(ceilf(r))
+	for dy in range(-ri, ri + 1):
+		for dx in range(-ri, ri + 1):
+			var dist := sqrt(float(dx * dx + dy * dy))
+			if dist > r:
+				continue
+			var falloff := clampf(1.0 - dist / r, 0.0, 1.0)
+			var a := falloff * falloff * col.a
+			var x := cx + dx
+			var y := cy + dy
+			if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+				continue
+			var old := img.get_pixel(x, y)
+			var na := minf(old.a + a, 1.0)
+			if na <= 0.0001:
+				img.set_pixel(x, y, Color(col.r, col.g, col.b, 0.0))
+				continue
+			var w_new := a / na
+			var w_old := old.a * (1.0 - a) / na
+			var tot := w_new + w_old
+			if tot <= 0.0:
+				tot = 1.0
+			img.set_pixel(x, y, Color(
+				(old.r * w_old + col.r * w_new) / tot,
+				(old.g * w_old + col.g * w_new) / tot,
+				(old.b * w_old + col.b * w_new) / tot, na))
+
+static func _fill_rect(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
+	for y in range(maxi(y0, 0), mini(y1, img.get_height())):
+		for x in range(maxi(x0, 0), mini(x1, img.get_width())):
+			img.set_pixel(x, y, col)
+
+static func _thick_line(img: Image, x0: float, y0: float, x1: float, y1: float,
+		width: float, col: Color) -> void:
+	var dist := Vector2(x1 - x0, y1 - y0).length()
+	var steps := maxi(1, int(dist))
+	for s in range(steps + 1):
+		var t := float(s) / float(steps)
+		_disc_nw(img, int(roundf(lerpf(x0, x1, t))), int(roundf(lerpf(y0, y1, t))),
+			width * 0.5, col)
+
+## Ringed planet: banded disc with an elliptical ring, bright on the front arc.
+static func _orbital_ring_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var cx := TILE / 2
+	var cy := TILE / 2 + 10
+	var radius := rng.randf_range(95.0, 125.0)
+	var base := Color.from_hsv(rng.randf(), 0.35, 0.75)
+	for y in range(int(cy - radius) - 2, int(cy + radius) + 3):
+		for x in range(int(cx - radius) - 2, int(cx + radius) + 3):
+			var dx := float(x - cx)
+			var dy := float(y - cy)
+			var d := sqrt(dx * dx + dy * dy)
+			if d > radius:
+				continue
+			var band := 0.5 + 0.5 * sin(float(y) * 0.09 + 1.3 * sin(float(x) * 0.015))
+			var light := clampf(0.35 + 0.75 * ((-dx * 0.6 + dy * 0.5) / radius + 0.45), 0.0, 1.15)
+			var col := base * (0.6 + 0.5 * band) * light
+			col.a = clampf(sqrt(maxf(radius * radius - d * d, 0.0)) / radius * 3.0, 0.0, 1.0)
+			_px(img, x, y, col)
+	# Ring: elliptical band, brighter on the near (lower) arc.
+	var rx := radius * 1.85
+	var ry := radius * 0.42
+	for y in range(int(cy - ry) - 6, int(cy + ry) + 7):
+		for x in range(int(cx - rx) - 6, int(cx + rx) + 7):
+			var e := pow(float(x - cx) / rx, 2.0) + pow(float(y - cy) / ry, 2.0)
+			if e < 0.78 or e > 1.22:
+				continue
+			var front := 1.0 if y > cy else 0.45
+			var a := (1.0 - absf(e - 1.0) / 0.22) * 0.55 * front
+			_px(img, x, y, Color(0.95, 0.88, 0.72, clampf(a, 0.0, 0.85)))
+	for _i in 6:
+		var ang := rng.randf() * TAU
+		_disc_nw(img, int(cx + cos(ang) * radius * 0.6), int(cy + sin(ang) * radius * 0.6),
+			rng.randf_range(5.0, 12.0), Color(0.2, 0.18, 0.16, 0.20))
+	return img
+
+## Station / derelict tower silhouette rising from the bottom, lit windows.
+static func _megastructure_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var cx := TILE / 2 + int(rng.randf_range(-60.0, 60.0))
+	var w := int(rng.randf_range(70.0, 110.0))
+	var top := int(rng.randf_range(90.0, 170.0))
+	var body := Color(0.16, 0.17, 0.22, 0.92)
+	var rim := Color(0.75, 0.82, 1.0, 0.85)
+	# Stepped shaft: narrower upper section, wider base.
+	_fill_rect(img, cx - w / 2, top, cx + w / 2, TILE, body)
+	_fill_rect(img, cx - w / 4, int(top * 0.55), cx + w / 4, top, body)
+	_fill_rect(img, cx - w / 2 - 14, TILE - 60, cx + w / 2 + 14, TILE, body)
+	# Rim light on the lit (left) edge.
+	for y in range(top, TILE):
+		_px(img, cx - w / 2, y, rim)
+		_px(img, cx - w / 2 + 1, y, Color(rim.r, rim.g, rim.b, 0.35))
+	# Antenna + beacon.
+	_thick_line(img, cx, int(top * 0.55), cx, int(top * 0.55) - 34, 3.0, body)
+	_disc_nw(img, cx, int(top * 0.55) - 36, 4.0, Color(1.0, 0.35, 0.3, 0.95))
+	# Lit windows: seeded grid, warm/cool mix.
+	for wy in range(top + 14, TILE - 12, 22):
+		for wx in range(cx - w / 2 + 10, cx + w / 2 - 8, 18):
+			if rng.randf() < 0.42:
+				var warm := rng.randf() < 0.5
+				var c := Color(1.0, 0.8, 0.45, 0.9) if warm else Color(0.6, 0.9, 1.0, 0.9)
+				_fill_rect(img, wx, wy, wx + 6, wy + 8, c)
+	# Docking arm.
+	_thick_line(img, cx + w / 2, TILE - 120, cx + w / 2 + 70, TILE - 96, 10.0, body)
+	return img
+
+## Broken capital-ship hulls: thick broken segments + debris + engine glows.
+static func _wreck_field_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var hull := Color(0.30, 0.28, 0.26, 0.92)
+	var hull2 := Color(0.42, 0.38, 0.34, 0.92)
+	for _i in 4:
+		var x0 := rng.randf_range(40.0, 380.0)
+		var y0 := rng.randf_range(120.0, 420.0)
+		var ang := rng.randf() * TAU
+		var len := rng.randf_range(90.0, 190.0)
+		var x1 := x0 + cos(ang) * len
+		var y1 := y0 + sin(ang) * len * 0.55
+		_thick_line(img, x0, y0, x1, y1, rng.randf_range(14.0, 24.0), hull)
+		# Broken second segment at an angle, with a gap.
+		var gx := x1 + cos(ang + 0.5) * 26.0
+		var gy := y1 + sin(ang + 0.5) * 26.0
+		_thick_line(img, gx, gy, gx + cos(ang + 0.35) * 60.0, gy + sin(ang + 0.35) * 34.0,
+			12.0, hull2)
+		# Engine glow at the tail.
+		_disc_nw(img, int(x0), int(y0), rng.randf_range(5.0, 9.0),
+			Color(1.0, 0.55, 0.25, 0.85))
+	for _i in 22:
+		_disc_nw(img, rng.randi_range(0, TILE - 1), rng.randi_range(0, TILE - 1),
+			rng.randf_range(2.0, 7.0), Color(0.45, 0.42, 0.38, 0.8))
+	return img
+
+## Ice/rock spires rising from the bottom edge, lit rim on one flank.
+static func _spire_range_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var x := -20
+	while x < TILE + 20:
+		var w := int(rng.randf_range(46.0, 96.0))
+		var h := int(rng.randf_range(150.0, 380.0))
+		var peak_x := x + w / 2 + int(rng.randf_range(-12.0, 12.0))
+		var shade := rng.randf_range(0.35, 0.55)
+		var body := Color(shade, shade * 1.05, shade * 1.25, 0.95)
+		for y in range(TILE - h, TILE):
+			var t := float(TILE - y) / float(maxi(h, 1))
+			var half := int(lerpf(float(w) * 0.5, 0.0, t))
+			for px in range(peak_x - half, peak_x + half + 1):
+				_px(img, px, y, body)
+		# Lit left flank.
+		for y in range(TILE - h, TILE):
+			var t := float(TILE - y) / float(maxi(h, 1))
+			var half := int(lerpf(float(w) * 0.5, 0.0, t))
+			_px(img, peak_x - half, y, Color(0.85, 0.93, 1.0, 0.8))
+		x += w + int(rng.randf_range(6.0, 30.0))
+	return img
+
+## Glowing crystal clusters: faceted shards from a ground line.
+static func _crystal_field_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var ground := TILE - int(rng.randf_range(30.0, 70.0))
+	for _i in 9:
+		var bx := rng.randi_range(30, TILE - 30)
+		var h := int(rng.randf_range(70.0, 210.0))
+		var w := int(rng.randf_range(16.0, 34.0))
+		var hue := rng.randf()
+		var col := Color.from_hsv(hue, 0.45, 0.95)
+		for y in range(ground - h, ground + 1):
+			var t := float(ground - y) / float(maxi(h, 1))
+			var half := int(lerpf(float(w) * 0.5, 0.0, t))
+			for px in range(bx - half, bx + half + 1):
+				var facet := 0.75 if px < bx else 1.0
+				_px(img, px, y, Color(col.r * facet, col.g * facet, col.b * facet, 0.92))
+		_disc_nw(img, bx, ground - h, 5.0, Color(1.0, 1.0, 1.0, 0.9))
+		_disc_nw(img, bx, ground - h / 2, 10.0, Color(col.r, col.g, col.b, 0.35))
+	return img
+
+## Soft cloud / atmosphere band: noise-modulated horizontal band.
+static func _cloud_bank_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var lattice := _noise_lattice(rng, 8)
+	var centre := rng.randf_range(0.42, 0.58)
+	var width := rng.randf_range(0.16, 0.24)
+	for y in TILE:
+		var v := float(y) / float(TILE - 1)
+		var band := clampf(1.0 - absf(v - centre) / width, 0.0, 1.0)
+		band = band * band
+		for x in TILE:
+			var n := _noise_sample(lattice, 8, float(x) / float(TILE), v)
+			var a := band * (0.25 + 0.55 * n)
+			if a > 0.01:
+				img.set_pixel(x, y, Color(0.92, 0.95, 1.0, a))
+	return img
+
+## Organic cavity wall: dark wash, hex cell outlines, glowing cells, veins.
+static func _hive_wall_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	for y in TILE:
+		for x in TILE:
+			var v := float(y) / float(TILE - 1)
+			img.set_pixel(x, y, Color(0.10, 0.07, 0.10, 0.55 + 0.25 * v))
+	var hex_r := 30.0
+	var row_h := hex_r * 1.5
+	var col_w := hex_r * sqrt(3.0)
+	var row := 0
+	var cy := 0.0
+	while cy < TILE + hex_r:
+		var cx := -hex_r if row % 2 == 1 else 0.0
+		while cx < TILE + hex_r:
+			for k in 6:
+				var a0 := TAU * float(k) / 6.0 + PI / 6.0
+				var a1 := TAU * float(k + 1) / 6.0 + PI / 6.0
+				var p0 := Vector2(cx + cos(a0) * hex_r, cy + sin(a0) * hex_r)
+				var p1 := Vector2(cx + cos(a1) * hex_r, cy + sin(a1) * hex_r)
+				var dist := p0.distance_to(p1)
+				var nsteps := maxi(1, int(dist))
+				for s in range(1, nsteps + 1):
+					var t := float(s) / float(nsteps)
+					_px(img, int(roundf(lerpf(p0.x, p1.x, t))),
+						int(roundf(lerpf(p0.y, p1.y, t))), Color(0.85, 0.55, 0.35, 0.5))
+			cx += col_w
+		cy += row_h
+		row += 1
+	for _i in 16:
+		var gx := rng.randi_range(20, TILE - 20)
+		var gy := rng.randi_range(20, TILE - 20)
+		_disc_nw(img, gx, gy, rng.randf_range(6.0, 14.0),
+			Color(1.0, 0.65, 0.30, rng.randf_range(0.5, 0.9)))
+	for _i in 5:
+		_thick_line(img, rng.randf_range(0.0, float(TILE)), rng.randf_range(0.0, float(TILE)),
+			rng.randf_range(0.0, float(TILE)), rng.randf_range(0.0, float(TILE)),
+			3.0, Color(0.9, 0.5, 0.3, 0.45))
+	return img
+
+## Flame corona arc: sun disc low in the tile with radiating flame tongues.
+static func _solar_corona_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var cx := TILE / 2 + int(rng.randf_range(-50.0, 50.0))
+	var cy := TILE - 90
+	var radius := rng.randf_range(70.0, 100.0)
+	for y in range(cy - int(radius) - 2, cy + int(radius) + 3):
+		for x in range(cx - int(radius) - 2, cx + int(radius) + 3):
+			var dx := float(x - cx)
+			var dy := float(y - cy)
+			var d := sqrt(dx * dx + dy * dy)
+			if d > radius:
+				continue
+			var t := clampf(1.0 - d / radius, 0.0, 1.0)
+			var col := Color(1.0, 0.55, 0.15).lerp(Color(1.0, 0.95, 0.7), t)
+			_px(img, x, y, Color(col.r, col.g, col.b, 0.95))
+	for _i in 26:
+		var ang := -PI * 0.5 + rng.randf_range(-1.1, 1.1)
+		var len := rng.randf_range(50.0, 150.0)
+		var x1 := cx + cos(ang) * (radius * 0.7)
+		var y1 := cy + sin(ang) * (radius * 0.7)
+		var x2 := cx + cos(ang) * (radius * 0.7 + len)
+		var y2 := cy + sin(ang) * (radius * 0.7 + len)
+		_thick_line(img, x1, y1, x2, y2, rng.randf_range(6.0, 14.0),
+			Color(1.0, 0.6, 0.2, 0.55))
+		_disc_nw(img, int(x2), int(y2), 4.0, Color(1.0, 0.85, 0.5, 0.8))
+	return img
+
+## Skyline silhouette from the bottom with lit windows and neon edges.
+static func _city_towers_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var x := 0
+	while x < TILE:
+		var w := int(rng.randf_range(34.0, 72.0))
+		var h := int(rng.randf_range(120.0, 400.0))
+		var body := Color(0.08, 0.08, 0.14, 0.95)
+		_fill_rect(img, x, TILE - h, x + w, TILE, body)
+		# Neon roof edge.
+		for px in range(x, x + w):
+			_px(img, px, TILE - h, Color(1.0, 0.5, 1.0, 0.85))
+		if rng.randf() < 0.4:
+			_thick_line(img, x + w / 2, TILE - h, x + w / 2, TILE - h - 26, 3.0, body)
+			_disc_nw(img, x + w / 2, TILE - h - 28, 3.0, Color(1.0, 0.4, 0.8, 0.9))
+		for wy in range(TILE - h + 12, TILE - 10, 20):
+			for wx in range(x + 6, x + w - 6, 14):
+				if rng.randf() < 0.38:
+					var warm := rng.randf() < 0.5
+					var c := Color(1.0, 0.8, 0.45, 0.9) if warm else Color(0.55, 0.95, 1.0, 0.9)
+					_fill_rect(img, wx, wy, wx + 6, wy + 8, c)
+		x += w + int(rng.randf_range(2.0, 14.0))
+	return img
+
+## Pale far moon with craters and a soft halo.
+static func _moon_far_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var cx := TILE / 2
+	var cy := TILE / 2
+	var radius := rng.randf_range(100.0, 130.0)
+	for y in range(int(cy - radius) - 12, int(cy + radius) + 13):
+		for x in range(int(cx - radius) - 12, int(cx + radius) + 13):
+			var dx := float(x - cx)
+			var dy := float(y - cy)
+			var d := sqrt(dx * dx + dy * dy)
+			if d <= radius:
+				var light := clampf(0.55 + 0.45 * ((-dx * 0.6 + dy * 0.5) / radius + 0.4), 0.0, 1.1)
+				_px(img, x, y, Color(0.88 * light, 0.90 * light, 0.95 * light, 0.95))
+			elif d <= radius + 12.0:
+				var t := (d - radius) / 12.0
+				_px(img, x, y, Color(0.8, 0.85, 1.0, (1.0 - t) * (1.0 - t) * 0.30))
+	for _i in 9:
+		var ang := rng.randf() * TAU
+		var dist := rng.randf() * radius * 0.7
+		_disc_nw(img, int(cx + cos(ang) * dist), int(cy + sin(ang) * dist),
+			rng.randf_range(6.0, 18.0), Color(0.65, 0.68, 0.75, 0.55))
+	return img
+
+## Soft atmospheric haze band peaking at a horizon line.
+static func _haze_band_tile(seed: int) -> Image:
+	var img := _blank(TILE)
+	var rng := _rng(seed)
+	var lattice := _noise_lattice(rng, 4)
+	var horizon := rng.randf_range(0.55, 0.70)
+	for y in TILE:
+		var v := float(y) / float(TILE - 1)
+		var band := clampf(1.0 - absf(v - horizon) / 0.22, 0.0, 1.0)
+		band = band * band
+		for x in TILE:
+			var n := _noise_sample(lattice, 4, float(x) / float(TILE), v)
+			var a := band * (0.35 + 0.45 * n)
+			if a > 0.01:
+				img.set_pixel(x, y, Color(0.9, 0.93, 1.0, a))
 	return img
