@@ -38,6 +38,8 @@ var _config: Dictionary = {}
 var _state := "idle"  # idle | gap | clear | boss_gap | boss | done
 var _gap_t := 0.0
 var _wave_t := 0.0
+var _pending: Array = []  # delayed formations: {formation, wave_index, formation_index, t}
+var _modifier := ""
 var _boss_node: Node = null
 var _boss_id := ""
 var _boss_done := false
@@ -53,6 +55,8 @@ func start_level(level: int) -> void:
 	_boss_id = String(_config.get("boss", ""))
 	_boss_done = false
 	_wave_t = 0.0
+	_pending.clear()
+	_modifier = String(_config.get("modifier", ""))
 	_apply_theme()
 	_apply_hazard()
 	_state = "gap"
@@ -61,6 +65,8 @@ func start_level(level: int) -> void:
 func abort() -> void:
 	_state = "idle"
 	_config = {}
+	_pending.clear()
+	_modifier = ""
 	current_wave_index = -1
 	_boss_node = null
 
@@ -74,7 +80,10 @@ func _apply_hazard() -> void:
 	if mm == null:
 		return
 	if String(_config.get("hazard", "")) != "":
-		mm.set("max_meteors", clampi(int(_config.get("meteor_cap", 0)), 0, 50))
+		var cap := clampi(int(_config.get("meteor_cap", 0)), 0, 50)
+		if _modifier == "meteor_surge":
+			cap = clampi(cap + 10, 0, 50)
+		mm.set("max_meteors", cap)
 	else:
 		mm.set("max_meteors", 0)
 
@@ -88,9 +97,11 @@ func _process(delta: float) -> void:
 			if _gap_t <= 0.0:
 				_spawn_wave(current_wave_index + 1)
 		"clear":
+			_process_pending(delta)
 			if _wave_t >= WAVE_TIMEOUT:
+				_flush_pending()
 				_advance_after_wave()
-			elif get_tree().get_nodes_in_group("enemies").is_empty():
+			elif _pending.is_empty() and get_tree().get_nodes_in_group("enemies").is_empty():
 				_advance_after_wave()
 		"boss_gap":
 			_gap_t -= delta
@@ -126,11 +137,35 @@ func _spawn_wave(wave_index: int) -> void:
 	current_wave_index = wave_index
 	var wave: Dictionary = waves[wave_index]
 	emit_signal("level_wave_started", wave_index)
+	_pending.clear()
 	var formations: Array = wave.get("formations", [])
 	for f in range(formations.size()):
-		_spawn_formation(formations[f], wave_index, f)
+		var delay := clampf(float(formations[f].get("delay", 0.0)), 0.0, 4.0)
+		if delay > 0.01:
+			_pending.append({"formation": formations[f], "wave_index": wave_index, "formation_index": f, "t": delay})
+		else:
+			_spawn_formation(formations[f], wave_index, f)
 	_state = "clear"
 	_wave_t = 0.0
+
+func _process_pending(delta: float) -> void:
+	if _pending.is_empty():
+		return
+	var remaining: Array = []
+	for entry in _pending:
+		var t := float(entry.get("t", 0.0)) - delta
+		if t <= 0.0:
+			_spawn_formation(entry.get("formation", {}), int(entry.get("wave_index", current_wave_index)), int(entry.get("formation_index", 0)))
+		else:
+			var kept: Dictionary = (entry as Dictionary).duplicate()
+			kept["t"] = t
+			remaining.append(kept)
+	_pending = remaining
+
+func _flush_pending() -> void:
+	for entry in _pending:
+		_spawn_formation(entry.get("formation", {}), int(entry.get("wave_index", current_wave_index)), int(entry.get("formation_index", 0)))
+	_pending.clear()
 
 func _spawn_formation(formation: Dictionary, wave_index: int, formation_index: int) -> void:
 	var enemy_id := String(formation.get("enemy", "simple"))
@@ -161,11 +196,12 @@ func _formation_positions(pattern: String, entry: String, count: int, size: Vect
 		"vee":
 			var leader := Vector2(cx, -60.0)
 			positions.append(leader)
-			var per_arm := (count - 1) / 2
-			for i in range(1, per_arm + 1):
-				var d := Vector2(sin(deg_to_rad(25.0)), cos(deg_to_rad(25.0))) * 70.0 * float(i)
-				positions.append(leader + Vector2(-d.x, d.y))
-				if positions.size() < count:
+			for i in range(1, count):
+				var step := (i + 1) / 2
+				var d := Vector2(sin(deg_to_rad(25.0)), cos(deg_to_rad(25.0))) * 70.0 * float(step)
+				if i % 2 == 1:
+					positions.append(leader + Vector2(-d.x, d.y))
+				else:
 					positions.append(leader + Vector2(d.x, d.y))
 		"column":
 			match entry:
@@ -204,6 +240,37 @@ func _formation_positions(pattern: String, entry: String, count: int, size: Vect
 			for i in range(count):
 				var a := TAU * float(i) / float(maxi(count, 1))
 				positions.append(center + Vector2(cos(a), sin(a)) * radius)
+		"diamond":
+			var offsets: Array = [Vector2(0, 0), Vector2(-80, 80), Vector2(80, 80), Vector2(0, 160),
+				Vector2(-160, 160), Vector2(160, 160), Vector2(-80, 240), Vector2(80, 240), Vector2(0, 320),
+				Vector2(-240, 240), Vector2(240, 240), Vector2(-160, 320), Vector2(160, 320)]
+			for i in range(count):
+				var off: Vector2 = offsets[i % offsets.size()]
+				var ring := i / offsets.size()
+				positions.append(Vector2(cx + off.x + float(ring) * 0.0, -60.0 + off.y + float(ring) * 200.0))
+		"staircase":
+			for i in range(count):
+				positions.append(Vector2(cx - float(count - 1) * 45.0 + float(i) * 90.0, -60.0 + float(i) * 55.0))
+		"arc":
+			var mid := float(count - 1) * 0.5
+			for i in range(count):
+				var off := float(i) - mid
+				var drop := 80.0 * (1.0 - pow(absf(off) / maxf(mid, 1.0), 2.0))
+				positions.append(Vector2(cx + off * 80.0, -60.0 + drop))
+		"escort":
+			positions.append(Vector2(cx, -60.0))
+			var side := 1
+			for i in range(1, count):
+				var row := (i + 1) / 2
+				positions.append(Vector2(cx + float(side) * 90.0, -60.0 - float(row) * 110.0))
+				side = -side
+		"stream":
+			for i in range(count):
+				positions.append(Vector2(cx + sin(float(i) * 0.6) * 40.0, -60.0 - float(i) * 65.0))
+		"twin_columns":
+			for i in range(count):
+				var x := cx - 120.0 if i % 2 == 0 else cx + 120.0
+				positions.append(Vector2(x, -60.0 - float(i / 2) * 110.0))
 		_:
 			for i in range(count):
 				positions.append(Vector2(cx + float(i - count / 2) * 90.0, -60.0))
@@ -244,7 +311,12 @@ func _spawn_enemy(enemy_id: String, pos: Vector2, hp_mul: float) -> void:
 ## pool so steady-state allocation stays zero (W6 contract).
 func _on_enemy_drop(pos: Vector2, elite: bool) -> void:
 	_spawn_power_pickup(pos)
-	if elite and randf() < 0.15:
+	var elite_chance := 0.15
+	if _modifier == "elite_guard":
+		elite_chance = 0.35
+	elif _modifier == "salvage_run":
+		elite_chance = 0.30
+	if elite and randf() < elite_chance:
 		_spawn_power_pickup(pos + Vector2(30.0, 0.0))
 
 func _spawn_power_pickup(pos: Vector2) -> void:
