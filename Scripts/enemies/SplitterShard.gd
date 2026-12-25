@@ -9,7 +9,7 @@ func _ready() -> void:
 	super._ready()
 	var sprite := get_node_or_null("sprite")
 	if sprite != null:
-		sprite.texture = EnemyArt.make_texture("splitter_shard")
+		sprite.texture = EnemyArt.make_texture("splitter_shard", EnemyArt.active_skin)
 
 func setup(pos, dist = 1000, vel: Vector2 = Vector2(0.0, 3.5)) -> void:
 

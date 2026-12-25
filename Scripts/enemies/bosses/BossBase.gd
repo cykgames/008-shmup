@@ -58,7 +58,7 @@ func _ready() -> void:
 func _apply_visual() -> void:
 	var sprite := get_node_or_null("sprite")
 	if sprite != null and boss_id != "":
-		sprite.texture = EnemyArt.make_boss_texture(boss_id, accent_color)
+		sprite.texture = EnemyArt.make_boss_texture(boss_id, accent_color, EnemyArt.active_skin)
 
 func setup(pos, dist = 1000, appearance_k: int = 1) -> void:
 
