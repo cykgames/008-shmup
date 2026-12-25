@@ -71,8 +71,15 @@ func abort() -> void:
 	_boss_node = null
 
 func _apply_theme() -> void:
+	# Chapter faction skin drives every procedural enemy sprite + boss glow.
+	EnemyArt.set_chapter(clampi(int(_config.get("chapter", 1)), 1, 10))
 	var bg := get_node_or_null("../background")
-	if bg != null and bg.has_method("apply_theme"):
+	if bg == null:
+		return
+	if bg.has_method("apply_scene"):
+		# 50 composed scenes (landmarks + palette + fog); falls back to theme.
+		bg.call("apply_scene", clampi(int(_config.get("scene", 0)), 0, 49))
+	elif bg.has_method("apply_theme"):
 		bg.call("apply_theme", clampi(int(_config.get("theme", 0)), 0, 9))
 
 func _apply_hazard() -> void:
@@ -175,8 +182,12 @@ func _spawn_formation(formation: Dictionary, wave_index: int, formation_index: i
 	var rng := RandomNumberGenerator.new()
 	rng.seed = current_level * 7919 + wave_index * 31 + formation_index
 	var size := _screen_size()
-	for pos in _formation_positions(pattern, entry, count, size, rng):
-		_spawn_enemy(enemy_id, pos, float(formation.get("hp_mul", 1.0)))
+	var positions := _formation_positions(pattern, entry, count, size, rng)
+	for i in range(positions.size()):
+		# elite_guard levels promote each formation's leader (first slot) to an
+		# elite: gold crest sprite + extra toughness.
+		var elite := _modifier == "elite_guard" and i == 0
+		_spawn_enemy(enemy_id, positions[i], float(formation.get("hp_mul", 1.0)), elite)
 
 func _screen_size() -> Vector2:
 	if is_inside_tree():
@@ -293,15 +304,38 @@ func _simple_scene() -> PackedScene:
 		_fallback_scene = load(SIMPLE_SCENE_PATH)
 	return _fallback_scene
 
-func _spawn_enemy(enemy_id: String, pos: Vector2, hp_mul: float) -> void:
+## Enemy kinds whose scenes ship a legacy PNG sprite (64 px, scale 0.4,
+## pre-rotated). They are re-skinned to the procedural EnemyArt texture at
+## spawn so they match the other grunts and their chapter palette; the sprite
+## transform is reset accordingly.
+const PNG_KINDS := ["simple", "weaver", "tank"]
+
+func _spawn_enemy(enemy_id: String, pos: Vector2, hp_mul: float, elite: bool = false) -> void:
 	var scene := _resolve_scene(enemy_id)
 	if scene == null or not is_inside_tree():
 		return
 	var node := PoolUtil.spawn(self, "enemy_" + enemy_id, scene)
 	if node == null:
 		return
+	if elite:
+		hp_mul *= 1.25
+	elif _modifier == "reinforced":
+		hp_mul *= 1.15
 	if node.has_method("set_meta"):
 		node.set_meta("hp_mul", hp_mul)
+		node.set_meta("elite", elite)
+	# Pooled instances only set their texture in _ready, so a level in a new
+	# chapter would otherwise keep the old faction skin. Refresh it here.
+	var sprite := node.get_node_or_null("sprite")
+	if sprite != null and sprite is Sprite2D:
+		var sp := sprite as Sprite2D
+		if PNG_KINDS.has(enemy_id):
+			sp.rotation = 0.0
+			sp.scale = Vector2(0.62, 0.62)
+		if elite:
+			sp.texture = EnemyArt.make_elite_texture(enemy_id, EnemyArt.active_skin)
+		else:
+			sp.texture = EnemyArt.make_texture(enemy_id, EnemyArt.active_skin)
 	if node.has_signal("drop_roll") and not node.is_connected("drop_roll", _on_enemy_drop):
 		node.connect("drop_roll", _on_enemy_drop)
 	if node.has_method("setup"):

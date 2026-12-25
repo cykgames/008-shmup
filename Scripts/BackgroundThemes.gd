@@ -40,7 +40,7 @@ const THEMES: Array = [
 	{
 		"name": "Deep Field",
 		"layers": [
-			{"kind": KIND_NEBULA, "speed": 0.10, "scale": 1.00, "seed": 11,
+			{"kind": KIND_NEBULA, "speed": 0.10, "scale": 2.00, "seed": 11,
 				"tint": Color(0.42, 0.50, 0.78, 0.62)},
 			{"kind": KIND_STAR_POINTS, "speed": 0.26, "scale": 1.00, "seed": 23,
 				"tint": Color(1.0, 1.0, 1.0, 0.95)},
@@ -75,7 +75,7 @@ const THEMES: Array = [
 	{
 		"name": "Storm Front",
 		"layers": [
-			{"kind": KIND_NEBULA, "speed": 0.08, "scale": 1.15, "seed": 113,
+			{"kind": KIND_NEBULA, "speed": 0.08, "scale": 2.00, "seed": 113,
 				"tint": Color(0.86, 0.46, 0.36, 0.66)},
 			{"kind": KIND_DUST_GRID, "speed": 0.22, "scale": 1.00, "seed": 127,
 				"tint": Color(0.95, 0.70, 0.45, 0.52)},
@@ -94,7 +94,7 @@ const THEMES: Array = [
 			{"kind": KIND_DEBRIS, "speed": 0.26, "scale": 1.30, "seed": 151,
 				"offset_x": 90, "offset_y": 540,
 				"tint": Color(0.70, 0.68, 0.74, 0.95)},
-			{"kind": KIND_NEBULA, "speed": 0.12, "scale": 0.90, "seed": 157,
+			{"kind": KIND_NEBULA, "speed": 0.12, "scale": 2.00, "seed": 157,
 				"tint": Color(0.48, 0.55, 0.72, 0.52)},
 			{"kind": KIND_STAR_POINTS, "speed": 0.48, "scale": 1.00, "seed": 163,
 				"tint": Color(0.92, 0.96, 1.0, 0.90)},

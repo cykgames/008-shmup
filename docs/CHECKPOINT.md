@@ -205,3 +205,69 @@ Verification (2026-12-24):
 - Screenshot `build/vfx2_shot.png` inspected: nebula fills the viewport with
   no hard seams, ship reads as shaded 3D metal; pass-1 `build/vfx2_base.png`
   had a grey dead lower half + flat sprites.
+
+## Variety pass - 50 scenes, set-pieces, faction skins (2026-12-25)
+
+Goal: fix the 500-level repetition (same backdrop 50 levels in a row, 49/50
+levels sharing one name, random wave soup) and refine scene composition.
+Multi-worker pass: design research doc (docs/design/variety.md, cites Raiden
+Fighters/IV, DoDonPachi, Ikaruga, Gradius) + 3 implementation workers merged
+on branches w/variety_levels, w/variety_enemies, w/variety_bg.
+
+### Levels (Scripts/levels/LevelDefs.gd, LevelRunner.gd)
+- 50 sub-biomes (5 per chapter x 10 levels), `scene = (chapter-1)*5 + sub`;
+  `level_config()` adds `sub_biome`, `scene`, `scene_name`, `set_pieces`,
+  `modifier` (older keys unchanged).
+- 500 all-distinct level display names (sub-biome + stage descriptor; boss
+  levels keep boss titles).
+- `SET_PIECES` >= 14 authored encounter archetypes covering every wave; no
+  duplicate archetype in a level, consecutive levels never share the lead
+  archetype, chapter signature archetypes weighted up.
+- Formation patterns: original 6 + diamond, staircase, arc, escort, stream,
+  twin_columns; formations may carry `delay` (<= 4 s) - LevelRunner queues
+  delayed formations and only advances the wave when pending is empty.
+- Modifiers: elite_guard (formation leader becomes elite: gold crest sprite,
+  +25% hp; higher extra-drop chance), reinforced (+15% hp), meteor_surge
+  (+10 meteor_cap, clamp 50), salvage_run (higher elite drop). swarm_tide is
+  data-only for now.
+- Enemy totals per level stay within ~+-25% of the old baseline.
+
+### Scene composition (Scripts/BackgroundThemes.gd, BackgroundDirector.gd)
+- `BackgroundThemes.SCENES`: 50 composed scenes (name, base theme, 1-3
+  overlay layers, palette, fog). New procedural layer kinds (11): orbital_ring,
+  megastructure, wreck_field, spire_range, crystal_field, cloud_bank,
+  hive_wall, solar_corona, city_towers, moon_far, haze_band (kind_catalog
+  11 -> 22). THEMES (10) and apply_theme() unchanged in contract.
+- `BackgroundDirector.apply_scene(i)` / `scene_count()` / `scene_name()`;
+  LevelRunner calls apply_scene(scene). Landmarks are edge-faded (_fade_edges)
+  so neither tower/spire bases nor hive walls end in a hard cut.
+- TILING FIX (root cause of the old hard rectangular patch): Godot 4
+  ParallaxLayer.motion_mirroring only wraps the layer OFFSET, it does not
+  repeat content, so every 512-px themed tile only covered the top-left
+  corner of the 720x1280 viewport. Tiled layers now add explicit repeat
+  copies (_add_tile_repeats: viewport + 2 tile periods), drift is wrapped on
+  the mirror period, nebula sheet authored at 2x scale (1024-px period), and
+  the redundant layer_nebula_back is no longer added. Periodic tiles cleaned:
+  wrapped upscale (_resize_wrapped) for nebula/lava, periodic depth ramps for
+  bubble_columns/city_grid, toroidal distance for solar_flare rings.
+
+### Enemy art (Scripts/enemies/EnemyArt.gd + enemy scripts)
+- Grunts drawn at 128x128 (bosses 256x256) and box-downsampled 2x to the
+  existing 64/128 canvas: smooth edges, shaded hulls, panels, lit cores,
+  nozzles, rim light; 10 chapter faction palettes (`set_chapter(1..10)` /
+  `active_skin`), gold elite variants (`make_elite_texture`). Pooled grunts
+  are re-skinned at spawn by LevelRunner (including simple/weaver/tank, whose
+  legacy PNG sprite is replaced at spawn).
+- LevelRunner sets EnemyArt.set_chapter(chapter) when a level starts.
+
+### Verification (2026-12-25)
+- test_levels: 38 checks RESULT=PASS all (incl. 50 sub-biomes, 500 unique
+  names, set-piece anti-repeat, determinism, pattern support).
+- test_enemies / test_vfx2: RESULT=PASS (apply_scene worst ~2-3 ms vs 25 ms
+  budget; 50 scenes unique fingerprints + unique pixel hashes).
+- w6_polish_test: W6_RESULT checks=186 pass=186 fail=0 verdict=PASS.
+- headless smoke: SMOKE_RESULT verdict=PASS.
+- Visual proof: tools/shot_variety.tscn renders 12 campaign levels to
+  build/variety/ + build/variety_sheet.png (full-frame coverage, no hard
+  rectangle, 12 visually distinct scenes).
+- Version bumped to 0.2.1 (108).

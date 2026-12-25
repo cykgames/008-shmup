@@ -126,7 +126,18 @@ func _process(delta: float) -> void:
 	_drift += ambient_drift * delta
 	for child in get_children():
 		if child is ParallaxLayer and child.has_meta("base_offset"):
-			(child as ParallaxLayer).motion_offset = child.get_meta("base_offset") + _drift
+			var pl := child as ParallaxLayer
+			var off: Vector2 = pl.get_meta("base_offset") + _drift
+			# Godot 4's ParallaxLayer.motion_mirroring only wraps the layer
+			# offset; it does NOT repeat the layer's content. Wrap the drift on
+			# that same period ourselves so a tiled layer loops seamlessly
+			# instead of sliding permanently off screen.
+			var mirror := pl.motion_mirroring
+			if mirror.x > 0.0:
+				off.x = fposmod(off.x, mirror.x)
+			if mirror.y > 0.0:
+				off.y = fposmod(off.y, mirror.y)
+			pl.motion_offset = off
 	_step_prewarm()
 	_step_twinkles(delta)
 	_step_shooting_star(delta)
@@ -365,12 +376,12 @@ func apply_theme(index: int) -> void:
 	# Full-viewport base gradient on its own CanvasLayer below the game canvas
 	# (the ParallaxBackground base layer could not cover the viewport reliably).
 	_add_base_canvas()
-	# VFX2: the themed nebula sheets only cover a fixed camera-space window
-	# (the pass-1/2 screenshots' hard horizontal seam was the nebula tile's
-	# bottom edge). A second, much larger copy of the same nebula texture at
-	# 0.5x parallax fills the rest of the viewport at low alpha, so the nebula
-	# reads as one continuous field at every camera position.
-	_add_nebula_backdrop()
+	# NOTE (variety pass): the VFX2 nebula backdrop layer is no longer added.
+	# It existed only to mask the themed nebula tile's 512-px coverage hole;
+	# themed layers now tile the whole viewport explicitly (see
+	# _add_tile_repeats) and the nebula sheet is authored at 2x scale, so a
+	# second copy of the same texture only washed the scene out (and its
+	# layer-space edge showed as a hard step in the frame).
 
 # ---------------------------------------------------------------- scene API
 
@@ -463,8 +474,9 @@ func _add_nebula_backdrop() -> void:
 	sprite.centered = false
 	sprite.texture = neb_tex
 	sprite.scale = Vector2(2.0, 2.0)
-	sprite.modulate = Color(1, 1, 1, 0.5)
+	sprite.modulate = Color(1, 1, 1, 0.42)
 	layer.add_child(sprite)
+	_add_tile_repeats(layer, sprite, neb_tex.get_size() * 2.0)
 	add_child(layer)
 
 
@@ -509,7 +521,7 @@ func _add_ambient_glow() -> void:
 	var layer := ParallaxLayer.new()
 	layer.name = "layer_glow"
 	layer.motion_scale = Vector2(0.05, 0.05)
-	layer.motion_mirroring = Vector2(1500, 1500)
+	layer.motion_mirroring = Vector2(1152, 1152)
 	layer.motion_offset = Vector2.ZERO
 	layer.set_meta("base_offset", Vector2.ZERO)
 	var sprite := Sprite2D.new()
@@ -529,6 +541,7 @@ func _add_ambient_glow() -> void:
 		tint.a = 0.10
 	sprite.modulate = tint
 	layer.add_child(sprite)
+	_add_tile_repeats(layer, sprite, Vector2(128.0 * 9.0, 128.0 * 9.0))
 	add_child(layer)
 
 ## Structural fingerprint of the live backdrop: sorted layer kinds joined.
@@ -658,6 +671,40 @@ static func kind_catalog() -> Array[String]:
 
 # ------------------------------------------------------------------ internals
 
+## Viewport size in world px (720x1280 fallback when not in the tree).
+func _viewport_size() -> Vector2:
+	var vp := Vector2(720.0, 1280.0)
+	if is_inside_tree():
+		var rect: Vector2 = get_viewport().get_visible_rect().size
+		if rect.x > 0.0 and rect.y > 0.0:
+			vp = rect
+	return vp
+
+## Tile one periodic layer texture over the whole viewport (+ 2 tile periods of
+## drift slack) with explicit sibling copies of the base sprite. Godot 4's
+## ParallaxLayer.motion_mirroring only wraps the layer offset -- it does NOT
+## repeat the layer content -- so a lone 512-px sprite only covered the top-left
+## corner of the screen. Copies share texture / modulate / material (one
+## texture upload, batched draws). The base sprite keeps the name "tile" and is
+## added first so the W6 layer signatures still measure exactly one tile.
+func _add_tile_repeats(layer: ParallaxLayer, base: Sprite2D, tile_size: Vector2) -> void:
+	var need := _viewport_size() + tile_size * 2.0
+	var nx := int(ceil(need.x / tile_size.x))
+	var ny := int(ceil(need.y / tile_size.y))
+	for j in ny:
+		for i in nx:
+			if i == 0 and j == 0:
+				continue
+			var s := Sprite2D.new()
+			s.name = "rep_%d_%d" % [i, j]
+			s.centered = false
+			s.scale = base.scale
+			s.texture = base.texture
+			s.modulate = base.modulate
+			s.material = base.material
+			s.position = Vector2(tile_size.x * float(i), tile_size.y * float(j))
+			layer.add_child(s)
+
 func _build_layer(spec: Dictionary) -> void:
 	var kind := String(spec["kind"])
 	var scale_v := float(spec["scale"])
@@ -675,6 +722,7 @@ func _build_layer(spec: Dictionary) -> void:
 	sprite.modulate = tint
 	sprite.texture = _texture_for(kind, int(spec["seed"]))
 	var tile_size := sprite.texture.get_size() * scale_v
+	var tiled := false
 	if _is_landmark_kind(kind):
 		layer.motion_mirroring = LANDMARK_MIRROR * Vector2(scale_v, scale_v)
 	elif kind == BackgroundThemes.KIND_PLANET:
@@ -682,16 +730,21 @@ func _build_layer(spec: Dictionary) -> void:
 		# appear less often, otherwise "bigger" reads as "same field, fatter"
 		# (W6 review VISUAL F-06).
 		layer.motion_mirroring = PLANET_MIRROR * Vector2(scale_v, scale_v)
-	elif kind == BackgroundThemes.KIND_DEBRIS:
-		layer.motion_mirroring = DEBRIS_MIRROR * Vector2(scale_v, scale_v)
 	else:
+		# Field / atmosphere kinds are periodic tiles: repeat the texture over
+		# the whole viewport (+ 2 periods of drift margin) instead of drawing
+		# one 512-px square in the top-left corner (which left three quarters
+		# of the screen on the flat base fill).
 		layer.motion_mirroring = Vector2(tile_size.x, tile_size.y)
+		tiled = true
 	layer.motion_offset = Vector2(
 		fmod(float(spec.get("offset_x", 0)), layer.motion_mirroring.x),
 		fmod(float(spec.get("offset_y", 0)), layer.motion_mirroring.y))
 	layer.set_meta("base_offset", layer.motion_offset)
 
 	layer.add_child(sprite)
+	if tiled:
+		_add_tile_repeats(layer, sprite, tile_size)
 	add_child(layer)
 	_kinds.append(kind)
 	_speeds.append(float(spec["speed"]))
@@ -731,29 +784,61 @@ static func _build_texture(kind: String, seed: int) -> Texture2D:
 		BackgroundThemes.KIND_SOLAR_FLARE:
 			return ImageTexture.create_from_image(_solar_flare_tile(seed))
 		BackgroundThemes.KIND_ORBITAL_RING:
-			return ImageTexture.create_from_image(_orbital_ring_tile(seed))
+			return _landmark_tex(_orbital_ring_tile(seed))
 		BackgroundThemes.KIND_MEGASTRUCTURE:
-			return ImageTexture.create_from_image(_megastructure_tile(seed))
+			return _landmark_tex(_megastructure_tile(seed))
 		BackgroundThemes.KIND_WRECK_FIELD:
-			return ImageTexture.create_from_image(_wreck_field_tile(seed))
+			return _landmark_tex(_wreck_field_tile(seed))
 		BackgroundThemes.KIND_SPIRE_RANGE:
-			return ImageTexture.create_from_image(_spire_range_tile(seed))
+			return _landmark_tex(_spire_range_tile(seed))
 		BackgroundThemes.KIND_CRYSTAL_FIELD:
-			return ImageTexture.create_from_image(_crystal_field_tile(seed))
+			return _landmark_tex(_crystal_field_tile(seed))
 		BackgroundThemes.KIND_CLOUD_BANK:
 			return ImageTexture.create_from_image(_cloud_bank_tile(seed))
 		BackgroundThemes.KIND_HIVE_WALL:
-			return ImageTexture.create_from_image(_hive_wall_tile(seed))
+			return _landmark_tex(_hive_wall_tile(seed))
 		BackgroundThemes.KIND_SOLAR_CORONA:
-			return ImageTexture.create_from_image(_solar_corona_tile(seed))
+			return _landmark_tex(_solar_corona_tile(seed))
 		BackgroundThemes.KIND_CITY_TOWERS:
-			return ImageTexture.create_from_image(_city_towers_tile(seed))
+			return _landmark_tex(_city_towers_tile(seed))
 		BackgroundThemes.KIND_MOON_FAR:
-			return ImageTexture.create_from_image(_moon_far_tile(seed))
+			return _landmark_tex(_moon_far_tile(seed))
 		BackgroundThemes.KIND_HAZE_BAND:
 			return ImageTexture.create_from_image(_haze_band_tile(seed))
 		_:
 			return ImageTexture.create_from_image(_star_tile(seed, 120, 0.8, 2.0, false))
+
+## Finish a single-object landmark texture: soften its outer band so the
+## silhouette fades into the backdrop instead of ending in a hard straight cut
+## (city towers / spires / hive wall are anchored at the texture bottom edge,
+## which otherwise reads as a seam line across the screen).
+static func _landmark_tex(img: Image) -> ImageTexture:
+	_fade_edges(img, 72)
+	return ImageTexture.create_from_image(img)
+
+static func _fade_edges(img: Image, band: int) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	for y in h:
+		var fy := 1.0
+		if y < band:
+			fy = float(y) / float(band)
+		elif y >= h - band:
+			fy = float(h - 1 - y) / float(band)
+		for x in w:
+			var fx := 1.0
+			if x < band:
+				fx = float(x) / float(band)
+			elif x >= w - band:
+				fx = float(w - 1 - x) / float(band)
+			var f := fx if fx < fy else fy
+			if f >= 1.0:
+				continue
+			var c := img.get_pixel(x, y)
+			if c.a <= 0.0:
+				continue
+			c.a *= f * f * (3.0 - 2.0 * f)
+			img.set_pixel(x, y, c)
 
 ## Landmark kinds get the large single-object mirror period; atmosphere
 ## kinds (cloud_bank, haze_band) tile at tile size.
@@ -935,8 +1020,25 @@ static func _nebula_finish(job: Dictionary) -> Image:
 		var sy := rng.randi_range(0, size - 1)
 		_disc(img, sx, sy, rng.randf_range(0.7, 1.9),
 			Color(1.0, 0.95, 0.86, rng.randf_range(0.5, 1.0)))
-	img.resize(TILE, TILE, Image.INTERPOLATE_BILINEAR)
-	return img
+	return _resize_wrapped(img, TILE)
+
+## Upscale a periodic low-res tile to `tile` px without an edge seam.
+## Image.resize() clamps at the image border, so the outer source rows/cols
+## blend with themselves instead of with the opposite edge -- the tiled result
+## shows a thin brightness line every tile. Pad by 2 wrapped source pixels,
+## resize, then crop the centred tile so every resized pixel has periodic
+## neighbours.
+static func _resize_wrapped(img: Image, tile: int) -> Image:
+	var w := img.get_width()
+	var h := img.get_height()
+	var pad := 2
+	var big := Image.create(w + pad * 2, h + pad * 2, false, Image.FORMAT_RGBA8)
+	for y in h + pad * 2:
+		for x in w + pad * 2:
+			big.set_pixel(x, y, img.get_pixel(posmod(x - pad, w), posmod(y - pad, h)))
+	var s := int(roundf(float(pad) * float(tile) / float(w)))
+	big.resize(tile + s * 2, tile + s * 2, Image.INTERPOLATE_BILINEAR)
+	return big.get_region(Rect2i(s, s, tile, tile))
 
 static func _nebula_tile(seed: int) -> Image:
 	var job := _nebula_begin(seed)
@@ -1109,8 +1211,7 @@ static func _lava_flow_tile(seed: int) -> Image:
 			var fade := 1.0 - float(k) / float(length)
 			_disc(img, x, posmod(y - k, size), r * fade,
 				Color(1.0, 0.55, 0.2, 0.30 * fade * fade))
-	img.resize(TILE, TILE, Image.INTERPOLATE_BILINEAR)
-	return img
+	return _resize_wrapped(img, TILE)
 
 ## Bubble Abyss: deep-teal vertical gradient with rising bubble columns --
 ## soft discs stacked in seeded columns, each with a bright highlight offset.
@@ -1118,7 +1219,9 @@ static func _bubble_columns_tile(seed: int) -> Image:
 	var img := _blank(TILE)
 	var rng := _rng(seed)
 	for y in TILE:
-		var t := float(y) / float(TILE - 1)
+		# Periodic depth ramp: t(0) == t(TILE) so the tiled layer has no
+		# brightness step at the top/bottom seam.
+		var t := 0.5 - 0.5 * cos(float(y) / float(TILE) * TAU)
 		var col := Color(0.02, 0.22, 0.28).lerp(Color(0.05, 0.45, 0.48), t)
 		for x in TILE:
 			img.set_pixel(x, y, Color(col.r, col.g, col.b, 0.10 + 0.14 * t))
@@ -1142,7 +1245,7 @@ static func _city_grid_tile(seed: int) -> Image:
 	var img := _blank(TILE)
 	var rng := _rng(seed)
 	for y in range(0, TILE, 32):
-		var t := float(y) / float(TILE - 1)
+		var t := 0.5 - 0.5 * cos(float(y) / float(TILE) * TAU)
 		var line := Color(0.85, 0.45, 1.0, 0.18 + 0.30 * t)
 		for x in TILE:
 			img.set_pixel(x, y, line)
@@ -1175,7 +1278,13 @@ static func _solar_flare_tile(seed: int) -> Image:
 		for x in TILE:
 			var a := 0.0
 			for c in centres:
-				var d := Vector2(float(x), float(y)).distance_to(c)
+				# Toroidal distance: the ring falloff wraps across the tile edge,
+				# so tiling the flare field shows no cut ring arcs.
+				var dx := absf(float(x) - c.x)
+				var dy := absf(float(y) - c.y)
+				dx = minf(dx, float(TILE) - dx)
+				dy = minf(dy, float(TILE) - dy)
+				var d := sqrt(dx * dx + dy * dy)
 				var ring := 0.5 + 0.5 * sin(d * 0.14 - float(c.x) * 0.01)
 				a = maxf(a, ring * clampf(1.0 - d / 260.0, 0.0, 1.0) * 0.30)
 			if a > 0.01:
