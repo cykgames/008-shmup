@@ -3,9 +3,12 @@ extends ParallaxBackground
 ##
 ## Replaces the base game's single ParallaxLayer + back.png with a themed
 ## stack: each theme is a list of structurally different layer kinds (see
-## BackgroundThemes) at different motion_scale speeds. Textures are generated
-## once into a static cache on first use, so switching themes costs node
-## surgery only, and no image bytes are added to the APK.
+## BackgroundThemes) at different motion_scale speeds. Textures live in a
+## static cache; they are loaded from the prebaked PNG sheets in
+## res://fx/bg_tex/ (written offline by tools/bake_bg_tex.gd) and only fall
+## back to the procedural pixel generators when a sheet is missing. Building
+## all 142 sheets in GDScript at startup cost ~25-30 s of CPU -- on the
+## single-threaded Web build that froze the first ~20 s of play.
 ##
 ## The old node was named parallax_back with layer = -1 and
 ## scroll_ignore_camera_zoom = true; both are kept so the backdrop still
@@ -40,6 +43,10 @@ class_name BackgroundDirector
 const GlowFx = preload("res://fx/glow_fx.gd")
 
 const TILE := 512
+## Prebaked background sheets: one PNG per "kind:seed" cache key, named
+## <kind>_<seed>.png (tools/bake_bg_tex.gd). Missing sheets fall back to the
+## procedural generators in _build_texture().
+const PREBAKE_DIR := "res://fx/bg_tex/"
 const NEBULA_GEN_SIZE := 128
 const PLANET_MIRROR := Vector2(1180, 1560)
 const DEBRIS_MIRROR := Vector2(760, 980)
@@ -77,6 +84,8 @@ const SHOOTING_STAR_SPEED := 900.0
 const SHOOTING_STAR_LIFE := 0.9
 
 static var _tex_cache: Dictionary = {}
+## cache_key -> bool: whether a prebaked PNG sheet exists for that key.
+static var _prebake_avail: Dictionary = {}
 static var _streak_tex: Texture2D = null
 static var _twinkle_tex: Texture2D = null
 
@@ -314,9 +323,11 @@ func _queue_prewarm() -> void:
 			if not _prewarm_queue.has(key):
 				_prewarm_queue.append(key)
 
-## Pay one slice of the queue per frame. Nebula seeds are sliced row-band by
-## row-band (~3 ms/frame); the cheap kinds (stars, grid, planet, debris) build
-## in one shot -- the menu absorbs a few ms, never a 50 ms block.
+## Pay one slice of the queue per frame. A prebaked key only loads its PNG
+## sheet (cheap -- a few ms, one sheet per frame); without a sheet, nebula
+## seeds are sliced row-band by row-band (~3 ms/frame) and the cheap kinds
+## (stars, grid, planet, debris) build in one shot. Either way the menu
+## absorbs a few ms per frame, never a 50 ms block or a 20 s stall.
 func _step_prewarm() -> void:
 	if _prewarm_job.is_empty():
 		while not _prewarm_queue.is_empty():
@@ -325,7 +336,10 @@ func _step_prewarm() -> void:
 				continue
 			var kind := key.get_slice(":", 0)
 			var seed := int(key.get_slice(":", 1))
-			if kind == BackgroundThemes.KIND_NEBULA:
+			if _has_prebake(key):
+				var baked := load(_prebake_path(key)) as Texture2D
+				_tex_cache[key] = baked if baked != null else _build_texture(kind, seed)
+			elif kind == BackgroundThemes.KIND_NEBULA:
 				_prewarm_job = _nebula_begin(seed)
 			else:
 				_tex_cache[key] = _build_texture(kind, seed)
@@ -749,11 +763,29 @@ func _build_layer(spec: Dictionary) -> void:
 	_kinds.append(kind)
 	_speeds.append(float(spec["speed"]))
 
+static func _prebake_path(cache_key: String) -> String:
+	return PREBAKE_DIR + cache_key.replace(":", "_") + ".png"
+
+## True when the prebaked PNG sheet for a cache key is present (memoised so
+## the prewarm queue check does not hit the filesystem every frame).
+static func _has_prebake(cache_key: String) -> bool:
+	if _prebake_avail.has(cache_key):
+		return bool(_prebake_avail[cache_key])
+	var ok := ResourceLoader.exists(_prebake_path(cache_key))
+	_prebake_avail[cache_key] = ok
+	return ok
+
 static func _texture_for(kind: String, seed: int) -> Texture2D:
 	var cache_key := kind + ":" + str(seed)
 	if _tex_cache.has(cache_key) and is_instance_valid(_tex_cache[cache_key]):
 		return _tex_cache[cache_key]
-	var tex := _build_texture(kind, seed)
+	var tex: Texture2D = null
+	if _has_prebake(cache_key):
+		tex = load(_prebake_path(cache_key)) as Texture2D
+	if tex == null:
+		# No prebaked sheet (source checkout before tools/bake_bg_tex.gd):
+		# fall back to the procedural generator.
+		tex = _build_texture(kind, seed)
 	_tex_cache[cache_key] = tex
 	return tex
 
